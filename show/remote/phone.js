@@ -2,7 +2,7 @@
 // Lo stato arriva dallo schermo ogni due secondi; fra un arrivo e l'altro la battuta la si
 // calcola qui, cosi' i quattro led battono a tempo anche sul telefono.
 
-import { SCENES, SCENE_BARS, TOTAL_BARS } from '../js/data.js';
+import { SCENES, SCENE_START, TOTAL_BARS, sceneAtBar } from '../js/data.js';
 import { RemoteClient, apiBase, validCode } from '../js/remote.js';
 
 const $ = (id) => document.getElementById(id);
@@ -102,7 +102,7 @@ function run(roomCode) {
     name.textContent = s.name;
     b.append(name);
     $('scenes').append(b);
-    press(b, () => send('scena', i, { on: true, i, bf: i * SCENE_BARS, t: client.serverNow() }));
+    press(b, () => send('scena', i, { on: true, i, bf: SCENE_START[i], t: client.serverNow() }));
     return b;
   });
 
@@ -161,8 +161,9 @@ function run(roomCode) {
     let bf = st.bf;
     if (st.on && st.play) bf += Math.max(0, client.serverNow() - st.t) / 1000 * (st.bpm / 240);
     if (st.loop) {
-      const start = st.i * SCENE_BARS;
-      bf = start + (((bf - start) % SCENE_BARS) + SCENE_BARS) % SCENE_BARS;
+      const start = SCENE_START[st.i];
+      const len = SCENE_START[st.i + 1] - start;
+      bf = start + (((bf - start) % len) + len) % len;
     }
     return ((bf % TOTAL_BARS) + TOTAL_BARS) % TOTAL_BARS;
   }
@@ -189,12 +190,11 @@ function run(roomCode) {
     requestAnimationFrame(tick);
     if (!st) return;
     const bf = barNow();
-    const idx = Math.min(SCENES.length - 1, Math.floor(bf / SCENE_BARS));
-    const local = bf - idx * SCENE_BARS;
+    const { index: idx, localBar: local, bars } = sceneAtBar(bf);
     text($('now-num'), String(idx + 1));
     text($('now-name'), SCENES[idx].name);
-    text($('now-bar'), `battuta ${Math.floor(local) + 1}/${SCENE_BARS}`);
-    $('now-fill').style.width = `${((local / SCENE_BARS) * 100).toFixed(1)}%`;
+    text($('now-bar'), `battuta ${Math.floor(local) + 1}/${bars}`);
+    $('now-fill').style.width = `${((local / bars) * 100).toFixed(1)}%`;
     const beat = Math.floor(bf * 4) % 4;
     const moving = st.on && st.play;
     leds.forEach((el, i) => set2(el, moving && i === beat));

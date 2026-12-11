@@ -6,12 +6,15 @@
 // che si sbriciola nella figura, e finisce nella figura che collassa nella frase finale.
 // Sulle frasi si accende da solo il filtro ASCII: lettere grandi fatte di piccoli caratteri.
 //
+// Lo show e' una trasmissione disturbata: a ogni cambio di scena il segnale salta, i punti
+// diventano neve, e la frase nuova si sintonizza parola per parola sui colpi di cassa.
+//
 // Catena: punti additivi → persistenza (scie) → alone a 1/4 e 1/8 → composizione
 // (LUCE / LED / ASCII, piu' l'ASCII delle frasi che sfuma sopra la resa scelta).
 
 import * as THREE from '../vendor/three.module.min.js';
 import { POINT_VERT, POINT_FRAG, QUAD_VERT, TRAIL_FRAG, BLUR_FRAG, DOWN_FRAG, FINAL_FRAG } from './shaders.js';
-import { SCENES, SCENE_BARS, LIGHT, stagesOf } from './data.js';
+import { SCENES, SCENE_BARS, LIGHT, ALERTS, stagesOf } from './data.js';
 import { textPoints, fontEpoch, fontReady, TEXT_BOX } from './text-points.js';
 
 export const N = 40000;
@@ -39,9 +42,14 @@ const FLIGHTS = {
   fall: { f: 0.45, amp: 0.2, bias: [0, -0.9, 0], spin: 0, order: (nx, ny, a) => (ny * 0.5 + 0.5) * 0.7 + a * 0.3 },
   // budget: a blocchi, di scatto, sui sedicesimi
   snap: { f: 0.22, amp: 0.08, bias: [0, 0, 0], spin: 0, order: (nx, ny, a, b) => Math.floor(b * 8) / 8 },
-  // la frase che si compone: una parola per ogni colpo di cassa (l'ordine lo da' la parola)
-  words: { f: 1 / 3, amp: 0.4, bias: [0, 0, 0.6], spin: 0, order: null },
+  // la frase che si sintonizza: i punti sono neve, poi una parola per ogni colpo di cassa
+  // si aggancia al suo posto (l'ordine lo da' la parola; il volo e' in _flyTune)
+  tune: { f: 1 / 6, amp: 0, bias: [0, 0, 0], spin: 0, order: null },
+  // stacco netto: tutto al suo posto in un quinto di battuta
+  cut: { f: 0.6, amp: 0.05, bias: [0, 0, 0], spin: 0, order: (nx, ny, a) => a },
 };
+// La neve occupa tutto il quadro (la camera a z = 7,2 vede ±4 × ±2,27 attorno a y = 0,1).
+const SNOW = { w: 9.6, h: 5.2, cy: 0.1 };
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { const k = clamp01(x); return k * k * (3 - 2 * k); };
 
@@ -104,6 +112,9 @@ export class Engine {
     this.snap = mk();
     this.shown = mk();
     this.textBuf = mk();          // la frase: posizioni fisse, luce che vibra
+    this.snowBuf = mk();          // la neve dei titoli di coda: posizioni nuove a ogni fotogramma
+    this.ang = new Float32Array(N);     // angolo del punto attorno al centro (la lancetta della coda di pellicola)
+    this.tear = new Float32Array(64);   // di quanto e' strappata ogni fascia orizzontale della frase
     this.delay = new Float32Array(N);   // quando parte ogni punto nel volo in corso
     this.band = new Uint8Array(N);      // fascia diagonale del punto nella frase (per l'onda di luce)
     this.wave = new Float32Array(64);
@@ -152,7 +163,13 @@ export class Engine {
     this.time = 0;
     this.mode = 0;
     this.cellIdx = 1;
-    this._glitch = 0;
+    this._glitch = 0;             // strappi e sdoppiamento (cala da solo)
+    this._loss = 0;               // segnale perso: neve e quadro che rulla (cala da solo)
+    this._bars = 0;               // bande nere del formato cinema
+    this._alert = null;           // il messaggio lampo del tasto MAYDAY
+    this._alertN = 0;
+    this._landed = 0;
+    this.roll = -1;               // 0..1 a che punto sono i titoli di coda (−1: non ci sono)
     this._sceneIdx = -1;
     this._lastBar = 0;
     this._stageKey = '';
@@ -160,7 +177,7 @@ export class Engine {
     this._filledScene = -1;
     this._plan = null;
     this._text = null;            // la frase disposta sui punti (text-points.js)
-    this._flight = { t0: 0, fly: 1, from: null, style: FLIGHTS.random, easeOut: false };
+    this._flight = { t0: 0, fly: 1, from: null, style: FLIGHTS.random, easeOut: false, tune: false };
     this.textOn = true;           // tasto S: senza scritte restano solo le figure
     this.textAlpha = 0;           // 0..1 quanto la frase e' in scena (lo legge la regia)
 
@@ -215,6 +232,7 @@ export class Engine {
       uResolution: { value: new THREE.Vector2(1, 1) },
       uCell: { value: 11 }, uGlyphCount: { value: ASCII_RAMP.length },
       uMode: { value: 0 }, uTime: { value: 0 }, uPulse: { value: 0 }, uGlitch: { value: 0 }, uFade: { value: 0 },
+      uLoss: { value: 0 }, uRoll: { value: 0 }, uBars: { value: 0 },
       uText: { value: 0 }, uTextCell: { value: 11 },
     });
   }
@@ -275,6 +293,25 @@ export class Engine {
     this._glitch = Math.max(this._glitch, amount);
   }
 
+  // Il segnale salta: neve, buchi e il quadro che rulla, per una frazione di secondo.
+  triggerLoss(amount = 0.8) {
+    this._loss = Math.max(this._loss, amount);
+  }
+
+  // Il tasto MAYDAY: una raffica d'interferenza e, se le scritte sono accese, un messaggio lampo
+  // rosso che resta poco piu' di una battuta. Poi lo show riprende da dov'era.
+  mayday(barSeconds = 1.5) {
+    this.triggerGlitch(1);
+    this.triggerLoss(0.85);
+    if (!this.textOn) return;
+    const lines = ALERTS[this._alertN % ALERTS.length];
+    this._alert = {
+      key: `alert:${this._alertN++}`,
+      until: this.time + barSeconds * 1.25,
+      stage: { kind: 'text', start: 0, dur: 1.25, enter: 'cut', fly: 0.2, text: { lines, red: [0, 1, 2], source: '' } },
+    };
+  }
+
   // info: { index, localBar } · rhythm: stato del clock · audio: bande del microfono o sintetiche
   update(dt, info, rhythm, audio) {
     this.time += dt;
@@ -294,24 +331,30 @@ export class Engine {
     ctx.cam.x = 0; ctx.cam.y = 0.1; ctx.cam.z = 7.2;
     ctx.cam.lx = 0; ctx.cam.ly = 0.1; ctx.cam.lz = 0;
 
-    // A che tappa siamo: frase d'apertura, figura, frase finale.
-    const planKey = `${info.index}:${this.textOn}`;
+    // A che tappa siamo: frasi d'apertura, figura, frasi di chiusura. A ogni giro dello show
+    // le aperture cambiano (info.lap).
+    const planKey = `${info.index}:${this.textOn}:${info.lap || 0}`;
     if (!this._plan || this._plan.key !== planKey) {
-      this._plan = stagesOf(SCENES[info.index], this.textOn);
+      this._plan = stagesOf(SCENES[info.index], this.textOn, info.lap || 0);
       this._plan.key = planKey;
     }
     const plan = this._plan;
     let si = 0;
     while (si + 1 < plan.stages.length && bar >= plan.stages[si + 1].start) si++;
-    const stage = plan.stages[si];
-    const stageKey = `${planKey}:${si}`;
+    let stage = plan.stages[si];
+    let stageKey = `${planKey}:${si}`;
+    // Il messaggio lampo prende il posto della tappa finche' dura.
+    if (this._alert) {
+      if (this.time < this._alert.until && this.textOn) { stage = this._alert.stage; stageKey = this._alert.key; }
+      else this._alert = null;
+    }
     const fl = this._flight;
     if (stageKey !== this._stageKey || bar < this._lastBar - 0.5) {
       // Si parte da quello che c'e' sullo schermo adesso, qualunque cosa sia.
       this.snap.pos.set(this.shown.pos);
       this.snap.col.set(this.shown.col);
       this.snap.size.set(this.shown.size);
-      this._beginFlight(stage, bar, info.index);
+      this._beginFlight(stage, bar, info.index, this._stageKey.startsWith('alert:'));
       this._stageKey = stageKey;
       this._stageKind = stage.kind;
     }
@@ -319,6 +362,7 @@ export class Engine {
     this._sceneIdx = info.index;
     const tau = clamp01((bar - fl.t0) / fl.fly);
     const isText = stage.kind === 'text';
+    const isSnow = stage.kind === 'snow';
 
     // La figura: il suo tempo va da 0 a 16 qualunque sia lo spazio che le frasi le lasciano.
     // Si calcola quando e' in scena, e ancora mentre collassa nella frase finale.
@@ -343,12 +387,23 @@ export class Engine {
     }
     if (isText) {
       if (this._textEpoch !== fontEpoch()) this._setText(stage.text);   // e' arrivato il carattere vero
-      this._paintText(ctx, bar);
+      this._paintText(ctx, bar, stage);
+      // Ogni parola che si aggancia da' uno strappo all'immagine, sul colpo.
+      let landed = 0;
+      for (let w = 0; w < this._text.words; w++) if (bar >= this.landAt[w]) landed++;
+      if (landed > this._landed) this.triggerGlitch(fl.tune ? 0.5 : 0.3);
+      this._landed = landed;
     }
+    if (isSnow) {
+      this._paintSnow();
+      this.triggerLoss(0.16);          // sui titoli di coda il segnale resta sporco
+    }
+    this.roll = isSnow ? clamp01((bar - stage.start) / stage.dur) : -1;
 
     // Cosa va alla GPU: la tappa, oppure il volo verso di lei.
-    const to = isText ? this.textBuf : this.target;
-    if (tau < 1) this._fly(isText && figureLive ? this.target : this.snap, to, tau);
+    const to = isText ? this.textBuf : isSnow ? this.snowBuf : this.target;
+    if (tau < 1 && fl.tune) this._flyTune(to, tau);
+    else if (tau < 1) this._fly(isText && figureLive ? this.target : this.snap, to, tau);
     else {
       this.shown.pos.set(to.pos);
       this.shown.col.set(to.col);
@@ -359,9 +414,12 @@ export class Engine {
     this.attrSize.needsUpdate = true;
 
     // Quanto la frase e' in scena: accende l'ASCII delle lettere e lo spegne quando nasce la figura.
-    const fromText = fl.from === 'text';
-    this.textAlpha = isText ? (fromText ? 1 : smooth(tau * 2)) : fromText ? 1 - smooth((tau - 0.3) / 0.7) : 0;
+    // (la neve e' fatta di caratteri anche lei)
+    const fromText = fl.from === 'text' || fl.from === 'snow';
+    this.textAlpha = isText || isSnow ? (fromText || fl.tune ? 1 : smooth(tau * 2)) : fromText ? 1 - smooth((tau - 0.3) / 0.7) : 0;
     this.finalMat.uniforms.uText.value = this.textAlpha;
+    // Il formato cinema si chiude sulle frasi e si riapre sulla figura.
+    this._bars += ((this.textOn ? this.textAlpha : 0) - this._bars) * (1 - Math.exp(-dt * 5));
 
     // Camera: insegue con dolcezza l'obiettivo che la scena dichiara (per le frasi, quello di base).
     const k = 1 - Math.exp(-dt * (tau < 1 ? 2.6 : 1.8));
@@ -375,10 +433,11 @@ export class Engine {
     this.camera.lookAt(this.camLook);
     this.camera.updateMatrixWorld();
 
-    this._render(tau < 1 ? 0.9 : isText ? 0.72 : ctx.trail, rhythm, dt);
+    const quick = fl.tune || fl.style === FLIGHTS.cut;
+    this._render(isSnow ? 0.3 : tau < 1 ? (quick ? 0.5 : 0.9) : isText ? 0.72 : ctx.trail, rhythm, dt);
 
     // Etichette e contatore appartengono alla figura: entrano e escono con lei.
-    const vis = isText ? (figureLive ? 1 - smooth(tau * 2.5) : 0) : fromText ? smooth((tau - 0.5) * 2) : 1;
+    const vis = isText || isSnow ? (figureLive ? 1 - smooth(tau * 2.5) : 0) : fromText ? smooth((tau - 0.5) * 2) : 1;
     if (vis < 1) for (const l of ctx.labels) l.alpha *= vis;
     this._projectLabels(ctx.labels);
     this.readout = vis > 0.5 ? ctx.readout : '';
@@ -395,53 +454,77 @@ export class Engine {
   // schermata d'avvio): cosi' nessuna scena perde un fotogramma per disegnare la sua.
   prepareTexts() {
     return fontReady.then(() => {
-      for (const sc of SCENES) for (const t of sc.texts()) textPoints(t.lines, t.red || [], N);
+      for (const lines of ALERTS) textPoints(lines, [0, 1, 2], N);
+      // (in ordine inverso: se la memoria delle frasi si riempie, restano pronte le prime)
+      for (const sc of [...SCENES].reverse()) {
+        for (const t of sc.texts(0)) if (!t.roll) textPoints(t.lines, t.red || [], N, t.leader ? 'leader' : '');
+      }
     });
   }
 
   // Comincia il volo verso una tappa: decide lo stile e il turno di partenza di ogni punto.
-  _beginFlight(stage, bar, sceneIdx) {
+  // returning: si torna da un messaggio lampo, la tappa era gia' in scena.
+  _beginFlight(stage, bar, sceneIdx, returning = false) {
     const fl = this._flight;
     const from = this._stageKind;
     fl.t0 = bar;
     fl.fly = stage.fly;
     fl.from = from;
     fl.easeOut = false;
+    fl.tune = false;
+    this._landed = 0;
     const sceneStyle = FLIGHTS[SCENES[sceneIdx].style] || FLIGHTS.random;
     const { delay, r1, r2 } = this;
 
     if (stage.kind === 'text') {
-      // Verso una frase. L'apertura si compone parola per parola; il finale raccoglie la figura
-      // col suo stile; da frase a frase (il titolo) i punti si rimescolano.
-      const words = stage.first || from === null;
-      fl.style = words ? FLIGHTS.words : from === 'figure' ? sceneStyle : FLIGHTS.random;
+      let enter = stage.enter;
+      if (returning) { enter = 'mix'; fl.fly = 0.5; }
       this._setText(stage.text);
-      this.currentSource = stage.text.source || null;   // la fonte di questa frase, se ne ha una sua
+      this.currentSource = stage.text.source ?? null;   // la fonte di questa frase, se ne ha una sua
       const T = this._text;
-      if (words) {
-        // Il volo dura 6 quarti: ogni parola viaggia per 2 e atterra su un colpo di cassa.
+      if (enter === 'tune') {
+        // Il segnale salta, i punti diventano neve; poi ogni parola si aggancia in un quarto
+        // e atterra su un colpo di cassa: la prima sul secondo colpo, le altre a seguire.
+        fl.style = FLIGHTS.tune;
+        fl.tune = true;
+        fl.easeOut = true;
         const beats = stage.fly * 4;
         const travel = beats * fl.style.f;
         const step = Math.min(1, (beats - travel) / Math.max(1, T.words - 1));
         for (let w = 0; w < T.words; w++) this.landAt[w] = bar + (w * step + travel) / 4;
-        for (let i = 0; i < N; i++) delay[i] = Math.max(0, T.word[i] * step - 0.45 * r1[i]) / (beats - travel);
-        fl.easeOut = true;
+        for (let i = 0; i < N; i++) delay[i] = Math.max(0, T.word[i] * step - 0.25 * r1[i]) / (beats - travel);
+        this.triggerLoss(1);
+        this.triggerGlitch(0.9);
       } else {
-        for (let w = 0; w < T.words; w++) this.landAt[w] = bar + stage.fly;
+        // gather: la figura collassa nella frase col modo della scena; cut: stacco con uno strappo;
+        // mix: da frase a frase i punti si rimescolano.
+        fl.style = enter === 'gather' ? sceneStyle : enter === 'cut' ? FLIGHTS.cut : FLIGHTS.random;
+        for (let w = 0; w < T.words; w++) this.landAt[w] = bar + fl.fly;
         for (let i = 0; i < N; i++) delay[i] = fl.style.order(T.nx[i], T.ny[i], r1[i], r2[i]);
+        if (enter === 'cut') { this.triggerGlitch(0.85); this.triggerLoss(0.5); }
+        else if (enter === 'mix') this.triggerGlitch(0.45);
       }
+    } else if (stage.kind === 'snow') {
+      fl.style = FLIGHTS.cut;
+      this.currentSource = '';
+      for (let i = 0; i < N; i++) delay[i] = r1[i];
+      this.triggerLoss(0.7);
+      this.triggerGlitch(0.7);
     } else {
-      // Verso la figura: la frase si disfa col suo stile; senza frasi, figura → figura.
+      // Verso la figura: la frase si disfa col suo stile; senza frasi, figura → figura con uno strappo.
       const T = from === 'text' ? this._text : null;
       fl.style = T ? sceneStyle : FLIGHTS.random;
       if (T) for (let i = 0; i < N; i++) delay[i] = fl.style.order(T.nx[i], T.ny[i], r1[i], r2[i]);
-      else for (let i = 0; i < N; i++) delay[i] = r1[i];
+      else {
+        for (let i = 0; i < N; i++) delay[i] = r1[i];
+        if (from === 'figure') { this.triggerGlitch(0.8); this.triggerLoss(0.4); }
+      }
     }
   }
 
   // Dispone i punti sulla frase. Le posizioni restano ferme; la luce la da' _paintText.
   _setText(text) {
-    const T = textPoints(text.lines, text.red || [], N);
+    const T = textPoints(text.lines, text.red || [], N, text.leader ? 'leader' : '');
     this._textEpoch = fontEpoch();
     this._text = T;
     const P = this.textBuf;
@@ -455,14 +538,19 @@ export class Engine {
       P.pos[j] = T.x[i]; P.pos[j + 1] = T.y[i]; P.pos[j + 2] = 0;
       P.size[i] = size;
       this.band[i] = Math.floor(((T.nx[i] + T.ny[i] * 0.35 + 1.35) / 2.7) * 63.99);
+      // dall'alto, in senso orario, 0..1: il verso della lancetta sulla coda di pellicola
+      if (text.leader) this.ang[i] = (Math.atan2(T.x[i], T.y[i] - TEXT_BOX.cy) / (Math.PI * 2) + 1) % 1;
     }
   }
 
   // La luce della frase: un'onda diagonale la percorre (e i caratteri cambiano con lei),
   // la cassa la fa battere, ogni parola lampeggia quando atterra.
-  _paintText(ctx, bar) {
+  _paintText(ctx, bar, stage) {
     const T = this._text;
     if (!T) return;
+    // Sulla coda di pellicola una lancetta fa il giro in una battuta: dietro di lei la luce cala.
+    const sweep = stage.text.leader ? clamp01((bar - stage.start) / stage.dur) : -1;
+    const { ang } = this;
     const P = this.textBuf;
     const { wave, flash, landAt, band } = this;
     for (let q = 0; q < 64; q++) wave[q] = 0.84 + 0.16 * Math.sin(q * 0.42 - ctx.t * 2.4);
@@ -474,7 +562,8 @@ export class Engine {
     const [wr, wg, wb] = LIGHT.white;
     const [rr, rg, rb] = LIGHT.red;
     for (let i = 0; i < N; i++) {
-      const b = T.gain * wave[band[i]] * (beat + 1.4 * flash[T.word[i]]);
+      let b = T.gain * wave[band[i]] * (beat + 1.4 * flash[T.word[i]]);
+      if (sweep >= 0 && ang[i] < sweep) b *= 0.42;
       const j = i * 3;
       if (T.red[i]) { P.col[j] = rr * b; P.col[j + 1] = rg * b; P.col[j + 2] = rb * b; }
       else { P.col[j] = wr * b; P.col[j + 1] = wg * b; P.col[j + 2] = wb * b; }
@@ -489,6 +578,73 @@ export class Engine {
       this.scale = Math.max(0.5, this.scale * 0.8);
       this._slow = 0;
       this.resize();
+    }
+  }
+
+  // La neve: i punti cambiano posto a ogni fotogramma, su tutto il quadro. Pochi e tenui:
+  // sopra scorrono i titoli di coda.
+  _paintSnow() {
+    const P = this.snowBuf;
+    const [wr, wg, wb] = LIGHT.white;
+    let seed = ((Math.floor(this.time * 30) * 2654435761) >>> 0) || 1;
+    for (let i = 0; i < N; i++) {
+      const j = i * 3;
+      if (i >= 14000) { P.size[i] = 0; continue; }
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0;
+      P.pos[j] = ((seed >>> 8) / 16777216 - 0.5) * SNOW.w;
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0;
+      P.pos[j + 1] = ((seed >>> 8) / 16777216 - 0.5) * SNOW.h + SNOW.cy;
+      P.pos[j + 2] = 0;
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0;
+      const b = 0.18 + 0.5 * (seed >>> 8) / 16777216;
+      P.size[i] = 0.02;
+      P.col[j] = wr * b; P.col[j + 1] = wg * b; P.col[j + 2] = wb * b;
+    }
+  }
+
+  // La frase che si sintonizza. Finche' non tocca alla sua parola ogni punto e' neve: un posto
+  // nuovo a ogni fotogramma, su tutto il quadro. Poi si aggancia: prima trova la sua riga, poi
+  // scivola in orizzontale fino alla sua lettera, a scatti, come un quadro che torna in sincrono.
+  _flyTune(B, tau) {
+    const { shown, delay, tear } = this;
+    const f = this._flight.style.f, wait = 1 - f;
+    // le fasce strappate cambiano una ventina di volte al secondo
+    let ts = (Math.floor(this.time * 20) * 40503 + 977) >>> 0;
+    for (let q = 0; q < 64; q++) {
+      ts = (Math.imul(ts, 1664525) + 1013904223) >>> 0;
+      const r = (ts >>> 8) / 16777216;
+      tear[q] = r > 0.62 ? (r - 0.81) * 5.5 : 0;
+    }
+    let seed = ((Math.floor(this.time * 30) * 2654435761 + 12345) >>> 0) || 1;
+    const y0 = TEXT_BOX.cy - TEXT_BOX.h * 0.5;
+    const rows = 63.99 / TEXT_BOX.h;
+    for (let i = 0; i < N; i++) {
+      let k = (tau - delay[i] * wait) / f;
+      k = k < 0 ? 0 : k > 1 ? 1 : k;
+      const e = 1 - (1 - k) * (1 - k) * (1 - k);
+      const u = 1 - e;
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0;
+      const ra = (seed >>> 8) / 16777216 - 0.5;
+      seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0;
+      const rb = (seed >>> 8) / 16777216 - 0.5;
+      const j = i * 3;
+      const bx = B.pos[j], by = B.pos[j + 1];
+      if (k <= 0) {
+        shown.pos[j] = ra * SNOW.w;
+        shown.pos[j + 1] = rb * SNOW.h + SNOW.cy;
+        shown.pos[j + 2] = 0;
+        const v = 0.3 + 0.7 * (ra + 0.5) * (rb + 0.5) * 2;
+        shown.size[i] = 0.02;
+        shown.col[j] = B.col[j] * v; shown.col[j + 1] = B.col[j + 1] * v; shown.col[j + 2] = B.col[j + 2] * v;
+      } else {
+        const row = ((by - y0) * rows) | 0;
+        shown.pos[j] = bx + ra * SNOW.w * u * u + tear[row & 63] * u;
+        shown.pos[j + 1] = by + rb * SNOW.h * u * u * u * u;
+        shown.pos[j + 2] = 0;
+        shown.size[i] = B.size[i] + (0.02 - B.size[i]) * u;
+        const v = 0.45 + 0.55 * e;
+        shown.col[j] = B.col[j] * v; shown.col[j + 1] = B.col[j + 1] * v; shown.col[j + 2] = B.col[j + 2] * v;
+      }
     }
   }
 
@@ -537,6 +693,7 @@ export class Engine {
   _render(trail, rhythm, dt) {
     const r = this.renderer;
     this._glitch = Math.max(0, this._glitch - dt * 2.4);
+    this._loss = Math.max(0, this._loss - dt * 1.9);
 
     r.setRenderTarget(this.rtScene);
     r.clear();
@@ -580,6 +737,10 @@ export class Engine {
     u.uTime.value = this.time;
     u.uPulse.value = rhythm.beatPulse;
     u.uGlitch.value = this._glitch;
+    u.uLoss.value = this._loss;
+    // Il quadro scivola di un terzo e torna a posto mentre il segnale si riaggancia.
+    u.uRoll.value = this._loss * this._loss * 0.34;
+    u.uBars.value = this._bars;
     this._pass(this.finalMat, null);
   }
 

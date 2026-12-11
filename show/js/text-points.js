@@ -34,10 +34,13 @@ function mulberry32(seed) {
 // lines: righe gia' in maiuscolo · red: indici delle righe rosse · n: quanti punti.
 // Restituisce, per punto: x, y nel mondo, nx/ny in −1..1 dentro il riquadro, la parola a cui
 // appartiene (in ordine di lettura) e se e' rosso; piu' il numero di parole e l'area accesa.
-export function textPoints(lines, red, n) {
-  const key = `${n}|${red.join(',')}|${lines.join('\n')}`;
+// deco 'leader': la cifra della coda di pellicola, enorme, dentro il mirino (due cerchi e la croce).
+export function textPoints(lines, red, n, deco = '') {
+  const key = `${n}|${deco}|${red.join(',')}|${lines.join('\n')}`;
   const hit = cache.get(key);
   if (hit) return hit;
+  // Ogni frase pesa quasi un megabyte: se ne tengono le ultime, le piu' vecchie si rifanno.
+  if (cache.size >= 40) cache.delete(cache.keys().next().value);
 
   canvas ||= document.createElement('canvas');
   canvas.width = CW;
@@ -55,7 +58,10 @@ export function textPoints(lines, red, n) {
   g.font = `700 100px ${FONT}`;
   let widest = 1;
   for (const l of lines) widest = Math.max(widest, g.measureText(l).width);
-  const px = Math.floor(Math.min((CW * 0.95 * 100) / widest, (CH * 0.94) / (lines.length * LH), CH * 0.42));
+  const leader = deco === 'leader';
+  const px = leader
+    ? Math.floor(CH * 0.74)
+    : Math.floor(Math.min((CW * 0.95 * 100) / widest, (CH * 0.94) / (lines.length * LH), CH * 0.42));
   g.font = `700 ${px}px ${FONT}`;
   const cap = g.measureText('H').actualBoundingBoxAscent || px * 0.7;
   const lh = px * LH;
@@ -80,6 +86,17 @@ export function textPoints(lines, red, n) {
     rows.push({ ends, first: words, red: red.includes(li) });
     words += parts.length;
   });
+
+  if (leader) {
+    g.strokeStyle = '#fff';
+    g.lineWidth = 5;
+    for (const r of [CH * 0.45, CH * 0.37]) { g.beginPath(); g.arc(CW / 2, CH / 2, r, 0, Math.PI * 2); g.stroke(); }
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(0, CH / 2); g.lineTo(CW, CH / 2);
+    g.moveTo(CW / 2, 0); g.lineTo(CW / 2, CH);
+    g.stroke();
+  }
 
   const img = g.getImageData(0, 0, CW, CH).data;
   const lit = [];

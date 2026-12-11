@@ -88,7 +88,10 @@ export const FINAL_FRAG = /* glsl */ `
   uniform float uMode;        // 0 LUCE, 1 LED, 2 ASCII
   uniform float uTime;
   uniform float uPulse;
-  uniform float uGlitch;
+  uniform float uGlitch;      // 0..1 strappi e sdoppiamento
+  uniform float uLoss;        // 0..1 segnale perso: neve, buchi
+  uniform float uRoll;        // di quanto il quadro e' scivolato in verticale (0..1)
+  uniform float uBars;        // 0..1 bande nere del formato cinema
   uniform float uFade;        // 0..1 dissolvenza al nero
   uniform float uText;        // 0..1 quanto e' in scena una frase: accende l'ASCII delle lettere
   uniform float uTextCell;    // lato dei caratteri delle frasi, in pixel
@@ -152,33 +155,47 @@ export const FINAL_FRAG = /* glsl */ `
     return src * 1.25 * m + glow;
   }
 
+  // Il segnale disturbato. uGlitch strappa l'immagine a bande e la sdoppia; uLoss e' il segnale
+  // che se ne va: l'immagine perde il sincronismo verticale, si riempie di neve e di buchi.
+  const vec3 RED = vec3(1.00, 0.13, 0.17);
+  const vec3 ICE = vec3(0.42, 0.68, 1.00);
+
   void main() {
     vec2 uv = vUv;
+    float amt = max(uGlitch, uLoss);
+    float tq = floor(uTime * 18.0);
 
-    // Glitch a bande orizzontali, solo su comando o al cambio di resa.
-    float split = 0.0;
-    if (uGlitch > 0.02) {
-      float band = floor(uv.y * 28.0);
-      float rnd = hash(vec2(band, floor(uTime * 15.0)));
-      if (rnd > 0.72) uv.x += (rnd - 0.86) * 0.05 * uGlitch;
-      split = uGlitch * 0.004;
+    if (amt > 0.02) {
+      // righe strappate: bande sottili che scivolano di lato, e ogni tanto una fascia intera
+      float band = floor(uv.y * 34.0 + hash(vec2(tq, 3.0)) * 34.0);
+      float rnd = hash(vec2(band, tq));
+      float slab = hash(vec2(floor(uv.y * 5.0 + hash(vec2(tq, 9.0)) * 5.0), tq + 7.0));
+      if (rnd > 0.7) uv.x += (rnd - 0.85) * 0.07 * amt;
+      if (slab > 0.82) uv.x += (slab - 0.91) * 0.5 * amt * amt;
+      // il quadro che rulla: scivola in verticale e torna al suo posto quando il segnale si aggancia
+      uv.y = fract(uv.y + uRoll);
     }
 
     // La resa scelta dalla regia...
     vec3 col = vec3(0.0);
     if (uText < 0.999) {
-      if (uMode < 0.5) {
-        col = lit(uv);
-        if (split > 0.0) {
-          col.r = lit(uv + vec2(split, 0.0)).r;
-          col.b = lit(uv - vec2(split, 0.0)).b;
-        }
-      } else {
-        col = cells(uv, uCell, uMode < 1.5 ? 0.0 : 1.0);
-      }
+      if (uMode < 0.5) col = lit(uv);
+      else col = cells(uv, uCell, uMode < 1.5 ? 0.0 : 1.0);
     }
     // ...e sopra, quando in scena c'e' una frase, l'ASCII delle lettere.
     if (uText > 0.001) col = mix(col, letters(uv, uTextCell), uText);
+
+    if (amt > 0.02) {
+      // il fantasma dell'immagine, sdoppiato ai lati: rosso da una parte, ghiaccio dall'altra
+      float off = 0.012 * amt + 0.004;
+      vec3 ga = texture2D(uGlowA, uv + vec2(off, 0.0)).rgb + texture2D(uBase, uv + vec2(off, 0.0)).rgb;
+      vec3 gb = texture2D(uGlowA, uv - vec2(off, 0.0)).rgb + texture2D(uBase, uv - vec2(off, 0.0)).rgb;
+      col = col * (1.0 - 0.3 * amt)
+        + RED * max(ga.r, max(ga.g, ga.b)) * 0.55 * amt
+        + ICE * max(gb.r, max(gb.g, gb.b)) * 0.45 * amt;
+      // righe di scansione
+      col *= 1.0 - 0.3 * amt * step(0.5, fract(gl_FragCoord.y * 0.5));
+    }
 
     // Curva che conserva la tinta: si comprime il canale piu' forte e gli altri lo seguono,
     // cosi' il rosso resta rosso anche dove mille punti si sommano. Solo i nuclei davvero
@@ -189,9 +206,30 @@ export const FINAL_FRAG = /* glsl */ `
       col = mix(col, vec3(1.0), smoothstep(3.0, 30.0, peak) * 0.55);
     }
 
+    if (uLoss > 0.01) {
+      // neve: grani grossi quanto una riga di un vecchio televisore, mai bianco pieno
+      float grainPx = max(2.0, floor(uResolution.y / 300.0));
+      vec2 gp = floor(gl_FragCoord.xy / grainPx);
+      float n = hash(gp + vec2(tq * 13.1, tq * 7.7) + fract(uTime) * 31.0);
+      float snow = step(1.0 - 0.09 * uLoss, n);
+      float streak = step(0.94, hash(vec2(floor(vUv.y * 110.0), tq + 2.0)));
+      // buchi di segnale: fasce che vanno al nero
+      float hole = step(1.0 - 0.28 * uLoss, hash(vec2(floor(vUv.y * 9.0 + tq * 0.37), tq + 5.0)));
+      col = col * (1.0 - 0.45 * uLoss) * (1.0 - 0.85 * hole)
+        + vec3(0.78, 0.84, 1.0) * (snow * (0.35 + 0.4 * n) + streak * 0.07) * uLoss * (1.0 - 0.6 * hole);
+    }
+
+    // Pellicola: un filo di vignettatura, la luce che trema appena, la grana. La grana
+    // moltiplica la luce e non si somma: dove non c'e' immagine il nero del proiettore resta nero.
     vec2 vc = vUv - 0.5;
     col *= 1.0 - dot(vc, vc) * 0.55;
-    col += (hash(gl_FragCoord.xy + fract(uTime) * 91.7) - 0.5) * 0.012;
+    col *= 0.97 + 0.03 * hash(vec2(floor(uTime * 24.0), 1.7));
+    col *= 1.0 + (hash(gl_FragCoord.xy + fract(uTime) * 91.7) - 0.5) * 0.26;
+
+    // Formato cinema: sulle frasi due bande nere chiudono il quadro a 2,39:1.
+    float visible = mix(1.0, min(1.0, (uResolution.x / uResolution.y) / 2.39), uBars);
+    col *= step(abs(vUv.y - 0.5), 0.5 * visible);
+
     gl_FragColor = vec4(col * (1.0 - uFade), 1.0);
   }
 `;

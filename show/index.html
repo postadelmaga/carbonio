@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Il carbonio che resta · show</title>
-<meta name="description" content="Otto scene di luce sui dati reali del clima (NOAA, Global Carbon Budget 2025, Copernicus), in loop a 160 BPM: 40 mila punti luce che compongono frasi e figure a tempo di musica.">
+<title>Mayday · il carbonio che resta</title>
+<meta name="description" content="Mayday: un corto di luce sui dati reali del clima (NOAA, Global Carbon Budget 2025, Copernicus), in loop a 160 BPM. Una chiamata di soccorso dalla Terra, fatta di 40 mila punti luce che compongono frasi e figure a tempo di musica.">
 <meta name="theme-color" content="#000000">
 <meta name="atlas-base" content="../ocean-earth/data/">
 <meta name="atlas-fallback" content="https://co2-info-atlas.pages.dev/">
@@ -26,6 +26,12 @@
     <p id="cap-src" class="src"></p>
   </div>
   <div id="readout" class="readout" aria-hidden="true"></div>
+  <!-- In alto a sinistra, come nel mirino di una cinepresa: registrazione, scena, tempo -->
+  <div id="rec" class="rec" aria-hidden="true"><i id="rec-dot"></i><span id="rec-text"></span></div>
+  <!-- Il segno di cambio rullo, in alto a destra, poco prima di ogni cambio di scena -->
+  <div id="cue" class="cue" aria-hidden="true"></div>
+  <!-- Titoli di coda: scorrono in fondo all'ultima scena -->
+  <div id="credits" class="credits" aria-hidden="true"><div id="credits-roll" class="credits-roll"></div></div>
   <div class="progress" aria-hidden="true"><i id="progress-fill"></i></div>
 </main>
 
@@ -36,8 +42,8 @@
 <div id="splash" class="splash">
   <div class="splash-card">
     <p class="sp-eyebrow">CO₂·info × Atlante del clima</p>
-    <h2>Il carbonio che resta</h2>
-    <p class="sp-desc">Otto scene di luce sui dati del clima · 128 battute a 160 BPM (3:12) in loop · la musica arriva da fuori.</p>
+    <h2>Mayday · il carbonio che resta</h2>
+    <p class="sp-desc">Un corto di luce sui dati del clima, in otto scene: una chiamata di soccorso dalla Terra · 140 battute a 160 BPM (3:30) in loop · la musica arriva da fuori.</p>
 
     <div class="sp-load">
       <div class="sp-bar"><span id="load-fill"></span></div>
@@ -52,7 +58,7 @@
 
     <p class="sp-keys">
       <kbd>R</kbd> aggancia l’uno · <kbd>T</kbd> tap tempo · <kbd>1</kbd>–<kbd>8</kbd> scene · <kbd>A</kbd> luce / LED / ASCII ·
-      <kbd>S</kbd> senza scritte · <kbd>B</kbd> buio · <kbd>Q</kbd> telecomando · <kbd>?</kbd> tutti i comandi
+      <kbd>X</kbd> mayday · <kbd>S</kbd> senza scritte · <kbd>B</kbd> buio · <kbd>Q</kbd> telecomando · <kbd>?</kbd> tutti i comandi
     </p>
   </div>
 
@@ -73,7 +79,7 @@
     <button id="hud-play" class="hb" type="button" title="Play / pausa (spazio)">❚❚</button>
     <button id="hud-mode" class="hb accent" type="button" title="Resa: LUCE / LED / ASCII (A)">LUCE</button>
     <button id="hud-cell" class="hb" type="button" title="Grana di LED e ASCII (G)">MEDIA</button>
-    <button id="hud-glitch" class="hb" type="button" title="Glitch (X)">Glitch</button>
+    <button id="hud-glitch" class="hb" type="button" title="Mayday: interferenza e messaggio lampo (X)">Mayday</button>
     <button id="hud-loop" class="hb" type="button" title="Ripeti la scena (L)">Loop</button>
     <button id="hud-clean" class="hb" type="button" title="Scritte sì / no (S)">Scritte</button>
     <button id="hud-black" class="hb" type="button" title="Buio (B)">Buio</button>
@@ -83,7 +89,7 @@
   <div class="hud-group">
     <div class="beat-leds" id="beat-leds" aria-label="Battiti"><i></i><i></i><i></i><i></i></div>
     <span class="bpm-readout" id="hud-bpm">160.0</span>
-    <span class="bar-readout" id="hud-bar">001/128</span>
+    <span class="bar-readout" id="hud-bar">001/140</span>
     <button id="hud-tap" class="hb" type="button" title="Tap tempo (T)">Tap</button>
     <button id="hud-sync" class="hb accent" type="button" title="Aggancia l’uno della battuta alla cassa (R)">Sync 1</button>
     <button id="hud-nudge-m" class="hb" type="button" title="Anticipa 25 ms ([)">−25</button>
@@ -112,7 +118,7 @@
       <div><dt><kbd>L</kbd></dt><dd>Ripeti la scena corrente</dd></div>
       <div><dt><kbd>A</kbd></dt><dd>Resa: luce → parete LED → ASCII</dd></div>
       <div><dt><kbd>G</kbd></dt><dd>Grana di LED e ASCII</dd></div>
-      <div><dt><kbd>X</kbd></dt><dd>Glitch</dd></div>
+      <div><dt><kbd>X</kbd></dt><dd>Mayday: una raffica d’interferenza e un messaggio lampo</dd></div>
       <div><dt><kbd>S</kbd></dt><dd>Toglie o rimette tutte le scritte</dd></div>
       <div><dt><kbd>M</kbd></dt><dd>Microfono / line-in: la luce segue la cassa vera</dd></div>
       <div><dt><kbd>F</kbd></dt><dd>Schermo intero</dd></div>

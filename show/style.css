@@ -120,6 +120,63 @@ body.clean .overlay, body.clean .labels { opacity: 0; }
 /* Il dato che la figura sta dicendo adesso (l'anno e i gradi sopra la colonna): si legge da lontano. */
 .lbl.is-big { font-size: clamp(0.9rem, 1.55vw, 2.1rem); font-weight: 600; letter-spacing: 0.03em; }
 
+/* Il mirino della cinepresa: registrazione, scena, tempo. Piccolo, in alto a sinistra. */
+.rec {
+  position: absolute;
+  left: var(--pad-x);
+  top: var(--pad-y);
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  font-family: var(--mono);
+  font-size: clamp(0.56rem, 0.78vw, 1.05rem);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.rec i { width: 0.7em; height: 0.7em; border-radius: 50%; background: var(--red); opacity: 0.25; }
+.rec i.on { opacity: 1; }
+
+/* Il segno di cambio rullo: un tondo in alto a destra, per pochi fotogrammi. */
+.cue {
+  position: absolute;
+  right: var(--pad-x);
+  top: var(--pad-y);
+  width: clamp(14px, 1.6vw, 34px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: rgba(238, 242, 246, 0.85);
+  box-shadow: 0 0 0 2px #000 inset;
+  opacity: 0;
+}
+.cue.on { opacity: 1; }
+
+/* Titoli di coda: scorrono dal basso in alto sopra la neve. */
+.credits { position: absolute; inset: 0; overflow: hidden; opacity: 0; transition: opacity 0.3s ease; }
+.credits.is-on { opacity: 1; }
+.credits-roll {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: min(86vw, 70rem);
+  text-align: center;
+  font-family: var(--mono);
+  font-size: clamp(0.62rem, 1.05vw, 1.4rem);
+  line-height: 1.5;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  text-shadow: 0 0 0.6em #000, 0 0 0.2em #000;
+  will-change: transform;
+}
+.credits-roll h4 { margin: 0 0 0.2em; font-family: var(--sans); font-weight: 700; font-size: 3.2em; letter-spacing: 0.08em; color: var(--red); }
+.credits-roll p { margin: 0 0 1.5em; color: var(--ink-2); }
+.credits-roll dl { margin: 0 0 1.5em; }
+.credits-roll dt { margin-top: 0.9em; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em; color: var(--ink); }
+.credits-roll dd { margin: 0; color: var(--ink-2); }
+.credits-roll .last { margin-top: 2.2em; color: var(--ink); }
+
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.05); }
 .progress i { display: block; height: 100%; width: 0%; background: rgba(238, 242, 246, 0.5); }
 

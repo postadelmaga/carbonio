@@ -45,8 +45,9 @@ if (initScene > 0) clock.seekBar(startBarOfScene(initScene));
 // Mentre i punti compongono una frase, in basso resta una riga piccola: da dove viene il dato.
 let sourceKey = '';
 function updateSource(info) {
-  const on = engine.textAlpha > 0.5;
-  const text = engine.currentSource || info.scene.source;
+  // (una frase puo' avere una fonte sua, o nessuna: il conto alla rovescia, i saluti)
+  const text = engine.currentSource ?? info.scene.source;
+  const on = engine.textAlpha > 0.5 && !!text;
   const key = on ? text : '';
   if (key === sourceKey) return;
   sourceKey = key;
@@ -91,16 +92,75 @@ const sceneButtons = SCENES.map((s, idx) => {
 });
 const beatLeds = [...$('beat-leds').querySelectorAll('i')];
 
+// Il giro dello show in cui si e' (a ogni giro le frasi d'apertura cambiano): un salto di scena ci resta.
+const lapBase = () => Math.floor(clock.barFloat / TOTAL_BARS) * TOTAL_BARS;
+
 function jumpToScene(idx) {
   const n = SCENES.length;
-  clock.seekBar(startBarOfScene(((idx % n) + n) % n));
+  clock.seekBar(lapBase() + startBarOfScene(((idx % n) + n) % n));
+}
+
+// Tasto MAYDAY: interferenza e messaggio lampo.
+const mayday = () => engine.mayday(240 / clock.bpm);
+
+// ── Titoli di coda ─────────────────────────────────────────────────────────
+// Il «cast» sono i dati: ogni scena con la sua fonte, in ordine di apparizione.
+(() => {
+  const roll = $('credits-roll');
+  const add = (tag, text, cls) => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    if (cls) el.className = cls;
+    roll.appendChild(el);
+    return el;
+  };
+  add('h4', 'MAYDAY');
+  add('p', 'un corto di luce sui dati del clima');
+  add('p', 'in ordine di apparizione');
+  const dl = add('dl', '');
+  for (const s of SCENES) {
+    const dt = document.createElement('dt');
+    dt.textContent = s.name;
+    const dd = document.createElement('dd');
+    dd.textContent = s.source;
+    dl.append(dt, dd);
+  }
+  add('p', 'Nessun dato è stato inventato per questo film.', 'last');
+  add('p', 'co2-info.duckdns.org');
+})();
+let rollOn = false;
+function updateCredits() {
+  const on = engine.roll >= 0;
+  if (on !== rollOn) { rollOn = on; $('credits').classList.toggle('is-on', on); }
+  if (!on) return;
+  const roll = $('credits-roll');
+  const h = window.innerHeight;
+  // entra dal basso ed esce dall'alto nel tempo della tappa
+  const y = h - engine.roll * (h + roll.offsetHeight);
+  roll.style.transform = `translate(-50%, ${y.toFixed(1)}px)`;
+}
+
+// ── Mirino: registrazione, scena, tempo; e il segno di cambio rullo ────────
+let recText = '';
+let cueOn = false;
+function updateFilm(info, rhythm) {
+  const bar = ((rhythm.barFloat % TOTAL_BARS) + TOTAL_BARS) % TOTAL_BARS;
+  const secs = bar * (240 / clock.bpm);
+  const two = (v) => String(Math.floor(v)).padStart(2, '0');
+  const text = `REC  ${info.index + 1}/${SCENES.length}  ${two(secs / 60)}:${two(secs % 60)}:${two((secs % 1) * 24)}`;
+  if (text !== recText) { recText = text; $('rec-text').textContent = text; }
+  $('rec-dot').classList.toggle('on', clock.playing && rhythm.barBeat % 2 === 0);
+  // due segni, come sui rulli veri: uno due battute prima del cambio, uno a mezza battuta
+  const left = info.bars - info.localBar;
+  const cue = clock.playing && ((left <= 2 && left > 1.85) || (left <= 0.5 && left > 0.35));
+  if (cue !== cueOn) { cueOn = cue; $('cue').classList.toggle('on', cue); }
 }
 
 function startShow(withFullscreen = false) {
   // Dietro la schermata d'avvio lo show gira gia': al via si riparte dall'inizio della scena,
   // e dal buio: la prima cosa che il pubblico vede e' la frase che si compone.
   if (!state.started) {
-    clock.seekBar(startBarOfScene(sceneAtBar(clock.barFloat).index));
+    clock.seekBar(lapBase() + startBarOfScene(sceneAtBar(clock.barFloat).index));
     engine.blank();
   }
   state.started = true;
@@ -148,7 +208,7 @@ const ACTIONS = {
   play: () => { clock.playing = !clock.playing; },
   mode: () => { engine.cycleMode(); },
   cell: () => { engine.cycleCell(); },
-  glitch: () => { engine.triggerGlitch(1.0); },
+  glitch: mayday,
   loop: () => { state.loopScene = !state.loopScene; },
   clean: () => { state.clean = !state.clean; },
   black: () => { state.blackout = !state.blackout; },
@@ -178,7 +238,7 @@ const REMOTE = {
   nudge: (v) => { clock.nudge(clampNum(v, -200, 200)); },
   resa: (v) => { engine.cycleMode(clampNum(v, 0, 2) | 0); },
   grana: () => { engine.cycleCell(); },
-  glitch: () => { engine.triggerGlitch(1.0); },
+  glitch: mayday,      // sul telefono e' il tasto MAYDAY (il nome del comando e' rimasto quello)
   loop: (v) => { state.loopScene = !!v; },
   scritte: (v) => { state.clean = !v; },
   buio: (v) => { state.blackout = !!v; },
@@ -314,7 +374,7 @@ function frame(now) {
   const rhythm = clock.step(state.started ? dt : dt * 0.45);
   let info = sceneAtBar(rhythm.barFloat);
   if (state.started && state.loopScene && info.index !== state.sceneIdx) {
-    clock.seekBar(startBarOfScene(state.sceneIdx));
+    clock.seekBar(lapBase() - (info.index < state.sceneIdx ? TOTAL_BARS : 0) + startBarOfScene(state.sceneIdx));
     info = sceneAtBar(clock.barFloat);
   }
   state.sceneIdx = info.index;
@@ -324,6 +384,8 @@ function frame(now) {
   engine.update(dt, info, rhythm, audioFrame);
 
   updateSource(info);
+  updateCredits();
+  updateFilm(info, rhythm);
   renderLabels(engine.labels);
   if (engine.readout !== lastReadout) {
     lastReadout = engine.readout;

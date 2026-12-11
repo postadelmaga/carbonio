@@ -5,9 +5,14 @@ import { RhythmClock } from '../js/clock.js';
 import {
   SCENES,
   SCENE_BARS,
+  LEAD_BARS,
+  TAIL_BARS,
+  SCENE_START,
   TOTAL_BARS,
+  ALERTS,
   sceneAtBar,
   startBarOfScene,
+  barsOfScene,
   stagesOf,
   CARBON_BUDGET,
   ENERGY_BUDGET,
@@ -57,65 +62,110 @@ test('RhythmClock: tap-tempo, resync downbeat e nudge fase', () => {
   assert.ok(Math.abs(clk.beatFloat - (before + 1)) < 1e-6);
 });
 
-test('Struttura: 8 scene da 16 battute = 128 battute (3m 12s a 160 BPM)', () => {
+test('Struttura: 8 scene, coda di pellicola in testa e titoli di coda in fondo = 140 battute (3m 30s a 160 BPM)', () => {
   assert.equal(SCENES.length, 8);
   assert.equal(SCENE_BARS, 16);
-  assert.equal(TOTAL_BARS, 128);
-  assert.equal(TOTAL_BARS * 1.5, 192); // 3 minuti e 12 secondi esatti
+  assert.equal(TOTAL_BARS, 8 * SCENE_BARS + LEAD_BARS + TAIL_BARS);
+  assert.equal(TOTAL_BARS, 140);
+  assert.equal(TOTAL_BARS * 1.5, 210); // 3 minuti e 30 secondi esatti
+  assert.equal(SCENE_START.length, SCENES.length + 1);
+  assert.equal(SCENE_START[SCENES.length], TOTAL_BARS);
 
   for (let i = 0; i < SCENES.length; i++) {
     const sb = startBarOfScene(i);
-    assert.equal(sb, i * SCENE_BARS);
+    const len = barsOfScene(i);
+    assert.equal(sb, SCENE_START[i]);
+    assert.equal(len, i === 0 ? SCENE_BARS + LEAD_BARS : i === SCENES.length - 1 ? SCENE_BARS + TAIL_BARS : SCENE_BARS);
     const info = sceneAtBar(sb + 0.01);
     assert.equal(info.index, i);
     assert.equal(info.scene, SCENES[i]);
+    assert.equal(info.bars, len);
+    assert.equal(info.lap, 0);
     assert.ok(Math.abs(info.localBar - 0.01) < 1e-9);
-    assert.equal(sceneAtBar(sb + SCENE_BARS - 0.01).index, i);
+    assert.equal(sceneAtBar(sb + len - 0.01).index, i);
   }
-  // il giro ricomincia dalla prima scena
+  // il giro ricomincia dalla prima scena, e conta un giro in piu'
   assert.equal(sceneAtBar(TOTAL_BARS + 0.1).index, 0);
+  assert.equal(sceneAtBar(TOTAL_BARS + 0.1).lap, 1);
+  assert.equal(sceneAtBar(TOTAL_BARS * 3 - 0.1).index, SCENES.length - 1);
+  assert.equal(sceneAtBar(TOTAL_BARS * 3 - 0.1).lap, 2);
 });
 
-test('Frasi: un\'apertura e un finale per scena, righe corte, la figura resta sola piu\' di meta\' scena', () => {
-  for (const sc of SCENES) {
-    const texts = sc.texts();
-    assert.ok(texts.length >= 2 && texts.length <= 3, `${sc.id}: apertura e finale (piu' il titolo nella prima)`);
-    assert.equal(texts[0].from, 0, `${sc.id}: la scena comincia dalla frase`);
-    assert.equal(texts[texts.length - 1].to, SCENE_BARS, `${sc.id}: il finale resta fino al cambio`);
-    let prevTo = 0;
-    for (const t of texts) {
-      assert.ok(t.from >= prevTo && t.to > t.from, `${sc.id}: le frasi non si sovrappongono`);
-      assert.ok(t.lines.length >= 1 && t.lines.length <= 3, `${sc.id}: al massimo tre righe`);
-      for (const line of t.lines) {
-        assert.ok(line.length <= 16, `${sc.id}: "${line}" e' troppo lunga per leggersi da lontano`);
-        assert.equal(line, line.toUpperCase(), `${sc.id}: "${line}" va in maiuscolo`);
-        assert.ok(!/undefined|NaN/.test(line), `${sc.id}: "${line}" ha un dato mancante`);
+test('Frasi: aperture e chiusure per scena, righe corte, la figura resta sola piu\' di meta\' scena', () => {
+  for (const lap of [0, 1, 2, 3]) {
+    SCENES.forEach((sc, idx) => {
+      const texts = sc.texts(lap);
+      const bars = barsOfScene(idx);
+      assert.ok(texts.length >= 2, `${sc.id}: apertura e finale`);
+      assert.equal(texts[0].from, 0, `${sc.id}: la scena comincia dalla frase`);
+      assert.equal(texts[texts.length - 1].to, bars, `${sc.id}: l'ultima frase resta fino al cambio`);
+      let prevTo = 0;
+      for (const t of texts) {
+        assert.ok(t.from >= prevTo && t.to > t.from, `${sc.id}: le frasi non si sovrappongono`);
+        if (t.roll) { assert.equal(t.lines.length, 0); prevTo = t.to; continue; }
+        assert.ok(t.lines.length >= 1 && t.lines.length <= 3, `${sc.id}: al massimo tre righe`);
+        for (const line of t.lines) {
+          assert.ok(line.length <= 16, `${sc.id}: "${line}" e' troppo lunga per leggersi da lontano`);
+          assert.equal(line, line.toUpperCase(), `${sc.id}: "${line}" va in maiuscolo`);
+          assert.ok(!/undefined|NaN/.test(line), `${sc.id}: "${line}" ha un dato mancante`);
+        }
+        for (const r of t.red || []) assert.ok(r < t.lines.length, `${sc.id}: riga rossa inesistente`);
+        prevTo = t.to;
       }
-      for (const r of t.red || []) assert.ok(r < t.lines.length, `${sc.id}: riga rossa inesistente`);
-      prevTo = t.to;
-    }
 
-    const plan = stagesOf(sc, true);
-    assert.deepEqual(plan.stages.map((st) => st.kind).filter((k, i, a) => k !== a[i - 1]), ['text', 'figure', 'text']);
-    // ogni volo finisce prima che cominci la tappa dopo
-    plan.stages.forEach((st, i) => {
-      const next = plan.stages[i + 1]?.start ?? SCENE_BARS;
-      assert.ok(st.start + st.fly <= next, `${sc.id}: il volo verso la tappa ${i} non fa in tempo a finire`);
+      const plan = stagesOf(sc, true, lap);
+      assert.equal(plan.bars, bars);
+      const kinds = plan.stages.map((st) => st.kind).filter((k, i, a) => k !== a[i - 1]);
+      assert.deepEqual(kinds.slice(0, 3), ['text', 'figure', 'text'], `${sc.id}: frase, figura, frase`);
+      assert.deepEqual(kinds.slice(3), idx === SCENES.length - 1 ? ['snow'] : [], `${sc.id}: la neve solo in fondo allo show`);
+      // ogni volo finisce prima che cominci la tappa dopo, e ogni frase resta ferma almeno mezza battuta
+      plan.stages.forEach((st, i) => {
+        const next = plan.stages[i + 1]?.start ?? bars;
+        assert.ok(st.start + st.fly <= next, `${sc.id}: il volo verso la tappa ${i} non fa in tempo a finire`);
+        if (st.kind === 'text') assert.ok(next - st.start - st.fly >= 0.5, `${sc.id}: la frase ${i} non resta ferma abbastanza`);
+      });
+      // la scena si apre dalla neve del segnale (la prima, dal conto alla rovescia)
+      assert.equal(plan.stages[0].enter, idx === 0 ? 'cut' : 'tune');
+      const fi = plan.stages.findIndex((st) => st.kind === 'figure');
+      const figure = plan.stages[fi];
+      const finale = plan.stages[fi + 1];
+      assert.equal(finale.enter, 'gather', `${sc.id}: la figura collassa nel finale`);
+      assert.ok(finale.start - figure.start - figure.fly >= SCENE_BARS * 0.45, `${sc.id}: la figura resta troppo poco`);
+
+      // con le scritte spente la figura ha tutta la scena
+      const bare = stagesOf(sc, false, lap);
+      assert.deepEqual(bare.stages.map((st) => st.kind), ['figure']);
+      assert.equal(bare.figStart, 0);
+      assert.equal(bare.figEnd, bars);
     });
-    const figure = plan.stages.find((st) => st.kind === 'figure');
-    const finale = plan.stages[plan.stages.length - 1];
-    assert.ok(finale.start - figure.start - figure.fly >= SCENE_BARS * 0.45, `${sc.id}: la figura resta troppo poco`);
+  }
+});
 
-    // con le scritte spente la figura ha tutta la scena
-    const bare = stagesOf(sc, false);
-    assert.deepEqual(bare.stages.map((st) => st.kind), ['figure']);
-    assert.equal(bare.figStart, 0);
-    assert.equal(bare.figEnd, SCENE_BARS);
+test('Frasi: a ogni giro cambia l\'apertura, mai il finale con i dati', () => {
+  const opening = (sc, lap) => { const p = stagesOf(sc, true, lap); const fi = p.stages.findIndex((st) => st.kind === 'figure'); return p.stages.slice(0, fi).map((st) => st.text.lines.join('/')).join(' | '); };
+  const closing = (sc, lap) => { const p = stagesOf(sc, true, lap); const fi = p.stages.findIndex((st) => st.kind === 'figure'); return p.stages.slice(fi + 1).map((st) => st.text.lines.join('/')).join(' | '); };
+  for (const sc of SCENES) {
+    const seen = new Set([0, 1, 2].map((lap) => opening(sc, lap)));
+    assert.equal(seen.size, 3, `${sc.id}: tre aperture diverse`);
+    assert.equal(opening(sc, 3), opening(sc, 0), `${sc.id}: al quarto giro si ricomincia`);
+    for (const lap of [1, 2, 3]) assert.equal(closing(sc, lap), closing(sc, 0), `${sc.id}: il finale non cambia`);
+    // nelle aperture non ci sono numeri: le cifre stanno solo dove c'e' un dato (o nel conto alla rovescia)
+    for (const lap of [0, 1, 2]) {
+      const p = stagesOf(sc, true, lap);
+      const first = p.stages.find((st) => st.enter === 'tune');
+      const allowed = ['L’ARIA SI SCALDA/DAL 1993 A OGGI'];
+      const line = first.text.lines.join('/');
+      assert.ok(!/\d/.test(line) || allowed.includes(line), `${sc.id}: "${line}" porta un numero che nessun test controlla`);
+    }
+  }
+  for (const lines of ALERTS) {
+    assert.ok(lines.length <= 3);
+    for (const line of lines) { assert.ok(line.length <= 16); assert.equal(line, line.toUpperCase()); }
   }
 });
 
 test('Frasi: i numeri vengono dai dataset, non sono scritti a mano', () => {
-  const all = SCENES.flatMap((sc) => sc.texts().flatMap((t) => t.lines)).join(' | ');
+  const all = SCENES.flatMap((sc) => sc.texts(0).flatMap((t) => t.lines)).join(' | ');
   assert.ok(all.includes(`OGGI: ${Math.round(LIVE_STATE.co2Ppm)} PPM`));
   assert.ok(all.includes(`${Math.round(CARBON_BUDGET.counterfactual2025)} PPM`));
   assert.ok(all.includes(`FINISCE NEL ${Math.floor(budgetEndYear())}`));

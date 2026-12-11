@@ -1,5 +1,6 @@
 // Dataset verificati (CO2·info + Atlante del clima Copernicus) e partitura dello show:
-// 8 scene da 16 battute = 128 battute (3 min 12 s a 160 BPM, in loop).
+// 8 scene da 16 battute, piu' 4 di coda di pellicola in testa e 8 di titoli di coda in fondo:
+// 140 battute (3 min 30 s a 160 BPM, in loop).
 // La scena e' l'animazione; le scritte sono due frasi per scena, grandi e al centro, fatte
 // dagli stessi punti luce: una la apre, una la chiude; in mezzo e' solo luce.
 
@@ -158,39 +159,61 @@ export async function tryFetchLiveNOAA() {
 
 const it = (v, d = 1) => v.toFixed(d).replace('.', ',');
 
-export const SCENE_BARS = 16;
+export const SCENE_BARS = 16;   // il tempo di ogni figura va da 0 a 16, quanto dura la scena tipo
+export const LEAD_BARS = 4;     // in testa alla prima scena: la coda di pellicola e il titolo
+export const TAIL_BARS = 8;     // in fondo all'ultima: il saluto, i titoli di coda, la neve
 
+// Lo show e' una chiamata di soccorso intercettata: la Terra chiama, il segnale va e viene.
 // Ogni scena ha due frasi, composte dagli stessi punti luce della figura (vedi engine.js):
-//   - l'apertura: la scena comincia dalla frase, che poi si sbriciola e diventa la figura;
+//   - l'apertura: una chiamata radio, detta con leggerezza, che esce dalla neve del segnale
+//     e poi si sbriciola nella figura. A ogni giro dello show ne arriva una diversa (`lap`);
 //   - il finale: la figura collassa nel numero che conta, e li' resta fino al cambio.
-// from/to sono battute dentro la scena (0..16): la figura vive fra la fine dell'apertura e
-// l'inizio del finale. `red` elenca le righe rosse (l'eccesso umano), `style` e' il modo in cui
-// la frase si disfa nella figura e la figura nella frase.
+//     I numeri non cambiano mai e vengono tutti dai dataset qui sopra.
+// from/to sono battute dentro la scena: la figura vive nel vuoto fra le frasi d'apertura (che
+// si susseguono senza pause dalla battuta 0) e quelle di chiusura. `red` elenca le righe rosse
+// (l'eccesso umano, l'allarme), `style` e' il modo in cui la frase si disfa nella figura e la
+// figura nella frase, `enter` come la frase arriva (vedi stagesOf).
 // Al massimo tre righe corte (16 lettere), tutte maiuscole: devono leggersi da lontano,
 // fatte di caratteri. Piu' la riga e' corta, piu' le lettere sono grandi.
 export const TEXT_IN = 3;        // fine dell'apertura: le lettere cominciano a sbriciolarsi
 export const TEXT_OUT = 13.5;    // inizio del finale: la figura comincia a collassare
+
+const pick = (lap, list) => list[((lap % list.length) + list.length) % list.length];
+
+// I messaggi lampo del tasto MAYDAY, uno dopo l'altro.
+export const ALERTS = [
+  ['MAYDAY'], ['S.O.S.'], ['NESSUN', 'SEGNALE'], ['CI SENTITE?'], ['MAYDAY', 'MAYDAY'], ['RESTATE', 'IN PISTA'],
+];
 
 export const SCENES = [
   {
     id: 'ice',
     name: '800.000 anni',
     style: 'sweep',
+    bars: LEAD_BARS + SCENE_BARS,
     source: 'Carote di ghiaccio antartiche (Bereiter et al. 2015) · NOAA Mauna Loa',
-    texts: () => [
-      // il titolo dello show apre il giro, poi si rimescola nella prima frase
-      { from: 0, to: 2.5, lines: ['IL CARBONIO', 'CHE RESTA'], source: 'NOAA · Global Carbon Budget 2025 · Copernicus' },
-      { from: 2.5, to: 5, lines: ['800.000 ANNI', 'CO₂ MAI SOPRA', '300 PPM'] },
-      { from: TEXT_OUT, to: SCENE_BARS, lines: [`OGGI: ${Math.round(LIVE_STATE.co2Ppm)} PPM`], red: [0] },
-    ],
+    texts: (lap = 0) => {
+      const L = LEAD_BARS;
+      return [
+        // la coda di pellicola: tre, due, uno, una battuta ciascuno
+        { from: 0, to: 1, lines: ['3'], enter: 'cut', leader: true, source: '' },
+        { from: 1, to: 2, lines: ['2'], enter: 'cut', leader: true, source: '' },
+        { from: 2, to: 3, lines: ['1'], enter: 'cut', leader: true, source: '' },
+        // il titolo, che e' anche il primo dei tre mayday della chiamata
+        { from: 3, to: 4, lines: ['MAYDAY'], red: [0], enter: 'cut', source: 'NOAA · Global Carbon Budget 2025 · Copernicus' },
+        { from: 4, to: L + 2.5, lines: pick(lap, [['MAYDAY MAYDAY', 'QUI TERRA'], ['PRONTO? PRONTO?', 'QUI TERRA'], ['SOS SOS', 'CI SENTITE?']]), enter: 'tune', source: 'NOAA · Global Carbon Budget 2025 · Copernicus' },
+        { from: L + 2.5, to: L + 5, lines: ['800.000 ANNI', 'CO₂ MAI SOPRA', '300 PPM'] },
+        { from: L + TEXT_OUT, to: L + SCENE_BARS, lines: [`OGGI: ${Math.round(LIVE_STATE.co2Ppm)} PPM`], red: [0] },
+      ];
+    },
   },
   {
     id: 'pair',
     name: 'CO₂ e gradi',
     style: 'fall',
     source: 'NOAA GML Mauna Loa · NOAAGlobalTemp (rispetto al 1850–1900)',
-    texts: () => [
-      { from: 0, to: TEXT_IN, lines: ['PIÙ CO₂', 'PIÙ CALDO'] },
+    texts: (lap = 0) => [
+      { from: 0, to: TEXT_IN, lines: pick(lap, [['FA CALDO QUI', 'O SONO IO?'], ['NON È LA PISTA', 'È IL PIANETA'], ['PIÙ CO₂', 'PIÙ CALDO']]) },
       { from: TEXT_OUT, to: SCENE_BARS, lines: [`+${PAIR_RISE.ppm} PPM`, `+${it(PAIR_RISE.temp, 1)} °C`, `DAL ${PAIR_RISE.from}`], red: [1] },
     ],
   },
@@ -199,8 +222,8 @@ export const SCENES = [
     name: 'L’aria',
     style: 'wrap',
     source: 'Copernicus C3S ERA5 · NOAAGlobalTemp (rispetto al 1850–1900)',
-    texts: () => [
-      { from: 0, to: TEXT_IN, lines: ['L’ARIA SI SCALDA', 'DAL 1993 A OGGI'] },
+    texts: (lap = 0) => [
+      { from: 0, to: TEXT_IN, lines: pick(lap, [['HOUSTON', 'ABBIAMO', 'UN PROBLEMA'], ['QUALCUNO APRA', 'LA FINESTRA'], ['L’ARIA SI SCALDA', 'DAL 1993 A OGGI']]) },
       { from: TEXT_OUT, to: SCENE_BARS, lines: [`${HOTTEST[0]}: +${it(HOTTEST[1], 2)} °C`, 'IL LIMITE È 1,5'], red: [0] },
     ],
   },
@@ -209,8 +232,8 @@ export const SCENES = [
     name: 'Il mare',
     style: 'wrap',
     source: 'Copernicus Marine GLORYS12 · von Schuckmann et al. 2023',
-    texts: () => [
-      { from: 0, to: TEXT_IN, lines: ['ANCHE IL MARE', 'SI SCALDA'] },
+    texts: (lap = 0) => [
+      { from: 0, to: TEXT_IN, lines: pick(lap, [['ANCHE IL MARE', 'HA LA FEBBRE'], ['BAGNO CALDO', 'NON RICHIESTO'], ['ANCHE IL MARE', 'SI SCALDA']]) },
       { from: TEXT_OUT, to: SCENE_BARS, lines: [`L’${ENERGY_BUDGET.splits[0].pct}% DEL CALORE`, 'FINISCE IN MARE'] },
     ],
   },
@@ -219,8 +242,8 @@ export const SCENES = [
     name: 'Dove finisce',
     style: 'stream',
     source: 'Global Carbon Budget 2025 (medie 2015–2024)',
-    texts: () => [
-      { from: 0, to: TEXT_IN, lines: ['METÀ DELLA CO₂', 'RESTA NELL’ARIA'] },
+    texts: (lap = 0) => [
+      { from: 0, to: TEXT_IN, lines: pick(lap, [['GRAZIE ALBERI', 'GRAZIE MARE'], ['CHI PULISCE', 'DOPO LA FESTA?'], ['METÀ DELLA CO₂', 'RESTA NELL’ARIA']]) },
       { from: TEXT_OUT, to: SCENE_BARS, lines: ['SENZA MARI', 'E FORESTE', `${Math.round(CARBON_BUDGET.counterfactual2025)} PPM`], red: [2] },
     ],
   },
@@ -229,8 +252,8 @@ export const SCENES = [
     name: 'Chi emette',
     style: 'fall',
     source: 'Global Carbon Budget 2025 · Our World in Data',
-    texts: () => [
-      { from: 0, to: TEXT_IN, lines: ['CHI EMETTE?'] },
+    texts: (lap = 0) => [
+      { from: 0, to: TEXT_IN, lines: pick(lap, [['CHI HA FATTO', 'QUESTO CASINO?'], ['CHI PAGA', 'IL CONTO?'], ['FUORI I NOMI']]) },
       { from: TEXT_OUT, to: SCENE_BARS, lines: ['DAL 1850', `USA ${cumulativeShare('us')}%`, `UE ${cumulativeShare('eu')}%`] },
     ],
   },
@@ -239,8 +262,8 @@ export const SCENES = [
     name: 'Quanto resta',
     style: 'snap',
     source: 'Global Carbon Budget 2025 · budget residuo dal 1° gennaio 2026',
-    texts: () => [
-      { from: 0, to: TEXT_IN, lines: ['QUANTA CO₂', 'CI RESTA?'] },
+    texts: (lap = 0) => [
+      { from: 0, to: TEXT_IN, lines: pick(lap, [['ULTIMO GIRO', 'DI CO₂'], ['IL BAR STA', 'PER CHIUDERE'], ['QUANTA CO₂', 'CI RESTA?']]) },
       { from: TEXT_OUT, to: SCENE_BARS, lines: ['AL RITMO DI OGGI', `FINISCE NEL ${Math.floor(budgetEndYear())}`], red: [1] },
     ],
   },
@@ -248,25 +271,43 @@ export const SCENES = [
     id: 'zero',
     name: 'Zero',
     style: 'wrap',
+    bars: SCENE_BARS + TAIL_BARS,
     source: 'CREA / Carbon Brief · IPCC AR6 · co2-info.duckdns.org',
-    texts: () => [
-      { from: 0, to: TEXT_IN, lines: ['RIDURRE RALLENTA'] },
+    texts: (lap = 0) => [
+      { from: 0, to: TEXT_IN, lines: pick(lap, [['SPEGNERE E', 'RIACCENDERE', 'NON BASTA'], ['COME SI SPEGNE?'], ['RIDURRE RALLENTA']]) },
       { from: TEXT_OUT, to: SCENE_BARS, lines: ['ZERO FERMA', 'IL RISCALDAMENTO'] },
+      // la chiusura della chiamata, poi i titoli di coda sulla neve del segnale che se ne va
+      { from: SCENE_BARS, to: SCENE_BARS + 1.5, lines: ['PASSO E CHIUDO'], source: '' },
+      { from: SCENE_BARS + 1.5, to: SCENE_BARS + 3.5, lines: ['NESSUN DATO', 'È STATO', 'INVENTATO'], source: '' },
+      { from: SCENE_BARS + 3.5, to: SCENE_BARS + TAIL_BARS, lines: [], roll: true, source: '' },
     ],
   },
 ];
 
-export const TOTAL_BARS = SCENES.length * SCENE_BARS;
+const barsOf = (scene) => scene.bars || SCENE_BARS;
+
+// A che battuta comincia ogni scena (l'ultimo numero e' la durata di tutto il giro).
+export const SCENE_START = SCENES.reduce((acc, sc) => { acc.push(acc[acc.length - 1] + barsOf(sc)); return acc; }, [0]);
+export const TOTAL_BARS = SCENE_START[SCENES.length];
 
 export function sceneAtBar(barFloat) {
   const wrapped = ((barFloat % TOTAL_BARS) + TOTAL_BARS) % TOTAL_BARS;
-  const index = Math.min(SCENES.length - 1, Math.floor(wrapped / SCENE_BARS));
-  const localBar = wrapped - index * SCENE_BARS;
-  return { index, scene: SCENES[index], startBar: index * SCENE_BARS, localBar, progress: localBar / SCENE_BARS };
+  let index = 0;
+  while (index < SCENES.length - 1 && wrapped >= SCENE_START[index + 1]) index++;
+  const bars = barsOf(SCENES[index]);
+  const localBar = wrapped - SCENE_START[index];
+  return {
+    index, scene: SCENES[index], startBar: SCENE_START[index], localBar, bars, progress: localBar / bars,
+    lap: Math.floor(barFloat / TOTAL_BARS),     // quante volte lo show ha gia' fatto il giro
+  };
 }
 
 export function startBarOfScene(index) {
-  return Math.max(0, Math.min(SCENES.length - 1, index)) * SCENE_BARS;
+  return SCENE_START[Math.max(0, Math.min(SCENES.length - 1, index))];
+}
+
+export function barsOfScene(index) {
+  return barsOf(SCENES[Math.max(0, Math.min(SCENES.length - 1, index))]);
 }
 
 // Di quanto sono salite CO₂ e temperatura dal primo anno di Mauna Loa all'ultimo della serie.
@@ -285,22 +326,37 @@ function cumulativeShare(id) {
   return Math.round(EMITTERS.find((e) => e.id === id).cumulative);
 }
 
-// Le tappe di una scena, in ordine: frase, (frase), figura, frase. Con le scritte spente
-// (tasto S) resta solo la figura, per tutte e 16 le battute.
-// fly e' quanto dura il volo dei punti verso la tappa, in battute.
-export function stagesOf(scene, withText = true) {
-  const texts = withText ? scene.texts() : [];
+// Le tappe di una scena, in ordine: le frasi d'apertura, la figura, le frasi di chiusura (e,
+// in fondo all'ultima scena, la neve dei titoli di coda). Con le scritte spente (tasto S)
+// resta solo la figura, per tutta la scena.
+// `fly` e' quanto dura il volo dei punti verso la tappa, in battute; `enter` come ci arrivano:
+//   tune    la frase esce dalla neve del segnale, una parola per colpo di cassa (apre la scena)
+//   cut     stacco netto sul colpo, con uno strappo d'interferenza
+//   mix     i punti si rimescolano da una frase all'altra
+//   gather  la figura collassa nella frase, col modo della scena
+const FLY = { tune: 1.5, cut: 0.2, mix: 0.75, gather: 1 };
+
+export function stagesOf(scene, withText = true, lap = 0) {
+  const bars = barsOf(scene);
+  const texts = withText ? scene.texts(lap) : [];
   if (!texts.length) {
-    return { stages: [{ kind: 'figure', start: 0, fly: 1.5 }], figStart: 0, figEnd: SCENE_BARS };
+    return { stages: [{ kind: 'figure', start: 0, fly: 1.5 }], figStart: 0, figEnd: bars, bars };
   }
-  const opening = texts.filter((t) => t.from < SCENE_BARS / 2);
-  const finale = texts.find((t) => t.from >= SCENE_BARS / 2) || null;
-  const stages = opening.map((t, i) => ({ kind: 'text', start: t.from, fly: i === 0 ? 1.5 : 0.75, text: t, first: i === 0 }));
-  const figStart = opening.length ? opening[opening.length - 1].to : 0;
+  // L'apertura e' la catena di frasi che parte da 0 senza pause; il resto e' chiusura.
+  let nOpen = 0;
+  for (let end = 0; nOpen < texts.length && texts[nOpen].from === end; nOpen++) end = texts[nOpen].to;
+  const stage = (t, enter) => ({
+    kind: t.roll ? 'snow' : 'text', start: t.from, dur: t.to - t.from, enter, fly: FLY[enter], text: t,
+  });
+  const stages = [];
+  for (let i = 0; i < nOpen; i++) stages.push(stage(texts[i], texts[i].enter || (i === 0 ? 'tune' : 'mix')));
+  const figStart = nOpen ? texts[nOpen - 1].to : 0;
   stages.push({ kind: 'figure', start: figStart, fly: 1 });
-  if (finale) stages.push({ kind: 'text', start: finale.from, fly: 1, text: finale, first: false });
+  for (let i = nOpen; i < texts.length; i++) {
+    stages.push(stage(texts[i], texts[i].roll ? 'cut' : texts[i].enter || (i === nOpen ? 'gather' : 'mix')));
+  }
   // La figura continua a muoversi per mezza battuta mentre collassa, poi il suo tempo si ferma.
-  return { stages, figStart, figEnd: finale ? finale.from + 0.5 : SCENE_BARS };
+  return { stages, figStart, figEnd: nOpen < texts.length ? texts[nOpen].from + 0.5 : bars, bars };
 }
 
 export { it as fmtIt };
