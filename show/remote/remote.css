@@ -245,3 +245,7 @@ h2 small { margin-left: 0.6em; font-weight: 400; letter-spacing: 0.02em; text-tr
   white-space: pre-line;
 }
 .msg-preview.is-sent { color: var(--ink); }
+
+/* Lo stile «sospeso» acceso dal microfono, non dal dito: bordo che pulsa. */
+.k.is-auto { border-color: var(--red, #ff3b30); animation: auto-pulse 1.2s ease-in-out infinite; }
+@keyframes auto-pulse { 50% { opacity: 0.55; } }

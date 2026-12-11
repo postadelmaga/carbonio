@@ -5,6 +5,13 @@
 // Spazio: la camera guarda da z ≈ 7,2; il quadro utile va da x −3,9 a 3,9 e da y −1,6 a 2,2.
 // Sotto y −1,6 resta libera la fascia della fonte e del contatore.
 //
+// Il ritmo: ogni scena traduce la batteria (ctx.kick, ctx.snare, ctx.hat, vedi ritmo.js) negli
+// stessi tre gesti. La cassa spinge (la figura si gonfia e torna giu'), il rullante da' uno
+// scatto di lato (ctx.sign ne alterna il verso), il charleston fa scintillare i punti appena
+// accesi. ctx.move (0..1) dosa quanto ci si sposta; ctx.step e' il tempo della figura che
+// avanza a passi sui colpi: lo usano le teste dei grafici. Gli spostamenti sono passeggeri:
+// a riposo ogni punto torna dove dice il dato.
+//
 // Costo: 40 mila punti a 60 fotogrammi al secondo si scrivono in JavaScript, quindi cio' che
 // non cambia si scrive una volta sola, al primo fotogramma della scena (ctx.fresh), e nel
 // ciclo restano solo somme e prodotti: niente pow, exp o seni per punto.
@@ -24,6 +31,8 @@ const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const ramp = (x, a, b) => clamp01((x - a) / (b - a));
 const smooth = (x) => { const k = clamp01(x); return k * k * (3 - 2 * k); };
 const lerp = (a, b, k) => a + (b - a) * k;
+// Un dosso che viaggia: 1 al centro, 0 a distanza w.
+const bump = (d, w) => { const u = 1 - (d < 0 ? -d : d) / w; return u <= 0 ? 0 : u * u; };
 const thousands = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 
@@ -127,6 +136,8 @@ function makeIce() {
   const curtX = new Float32Array(N_CURT), curtY = new Float32Array(N_CURT), curtB = new Float32Array(N_CURT);
   const curtCol = new Uint16Array(N_CURT);
   const wave = new Float32Array(N_COLS);
+  const jump = new Float32Array(N_COLS);
+  const colR = Float32Array.from({ length: N_COLS }, (_, c) => ((Math.imul(c + 1, 2654435761) >>> 0) / 4294967296));
   let built = false;
   const build = (r1, r2) => {
     for (let k = 0; k < N_CURT; k++) {
@@ -145,10 +156,11 @@ function makeIce() {
   const ySpike0 = yOf(PRE_PPM);
 
   return function fill(ctx) {
-    const { P, r1, r2, r3, bar, t, kick, n } = ctx;
+    const { P, r1, r2, r3, bar, t, kick, hat, move, n } = ctx;
     if (!built) build(r1, r2);
     const ySpike1 = yOf(LIVE_STATE.co2Ppm);
-    const reveal = X0 + (XE - X0) * smooth(ramp(bar, 0.5, 9.2));
+    // la scansione avanza a passi, un tratto a ogni colpo
+    const reveal = X0 + (XE - X0) * smooth(ramp(ctx.step, 0.5, 9.2));
     const spike = 1 - Math.pow(1 - ramp(bar, 10, 11.6), 3);
     const after = ramp(bar, 10, 11);
 
@@ -170,7 +182,7 @@ function makeIce() {
       if (x > reveal) { P.size[k] = 0; continue; }
       const gap = reveal - x;
       const head = gap < 0.35 && after < 1 ? (1 - gap / 0.35) * (1 - gap / 0.35) * (1 - after) : 0;
-      const b = base + 0.45 * head;
+      const b = base + (0.45 + 0.5 * hat) * head;
       paint(P, k, WR * b, WG * b, WB * b, 0.024 + 0.012 * head);
     }
 
@@ -196,10 +208,14 @@ function makeIce() {
 
     // Tenda: un'onda lenta per colonna, il colpo di cassa la fa vibrare.
     for (let c = 0; c < N_COLS; c++) wave[c] = (0.65 + 0.35 * Math.sin(c * COL_PITCH * 2.6 - t * 1.4)) * (1 - 0.3 * after);
+    // Sulla cassa le colonne della tenda saltano fino alla curva, come uno spettro; a riposo
+    // stanno un poco piu' basse. La curva, che e' il dato, non si muove.
+    for (let c = 0; c < N_COLS; c++) jump[c] = 1 - 0.17 * move * (1 - kick * (0.5 + 0.5 * colR[c]));
     const beat = 0.5 * kick;
     for (let k = 0; k < N_CURT; k++) {
       const i = I_CURT + k;
       if (curtX[k] > reveal) { P.size[i] = 0; continue; }
+      P.pos[i * 3 + 1] = YB + (curtY[k] - YB) * jump[curtCol[k]];
       const b = curtB[k] * wave[curtCol[k]] * (1 + beat * r3[i]);
       paint(P, i, IR * b, IG * b, IB * b, 0.02);
     }
@@ -295,8 +311,9 @@ function makePair() {
   const TICKS = rows.map((r, i) => [r.yr, i]).filter(([yr]) => yr % 20 === 0);
   const signed = (v) => `${v < 0 ? '−' : '+'}${fmtIt(Math.abs(v), 2)}`;
 
+  const lift = new Float32Array(NY);
   return function fill(ctx) {
-    const { P, bar, t, kick, n } = ctx;
+    const { P, bar, t, kick, hat, move, n } = ctx;
     if (ctx.fresh) {
       for (let k = 0; k < N_BAR; k++) put(P, k, barX[k], barY[k], 0, 0, 0, 0, 0);
       for (let k = 0; k < N_LINE; k++) put(P, I_LINE + k, lineX[k], lineY[k], 0.06, 0, 0, 0, 0);
@@ -309,9 +326,15 @@ function makePair() {
     }
 
     // La testa avanza di un anno alla volta, da sinistra; l'ultimo quarto di scena il quadro e' pieno.
-    const head = (NY - 1) * ramp(bar, 0.5, 11);
+    // (a passi: un paio d'anni a ogni colpo)
+    const head = (NY - 1) * ramp(ctx.step, 0.5, 11);
     const done = ramp(bar, 11, 11.8);
     const beat = 1 + 0.3 * kick;
+    // Sulla cassa le colonne rimbalzano dalla base, di piu' quelle appena nate.
+    for (let i = 0; i < NY; i++) {
+      const recent = 1 - (head - i) / 8;
+      lift[i] = 1 + move * kick * (0.06 + 0.1 * (recent > 0 ? recent : 0));
+    }
 
     // Colonne: ognuna cresce mentre la testa le passa sopra, poi resta. Piu' caldo, piu' luce.
     for (let k = 0; k < N_BAR; k++) {
@@ -321,17 +344,23 @@ function makePair() {
       const warm = rows[i].temp / T_MAX;
       const fresh = grow < 2 ? 1 - grow / 2 : 0;                  // appena nata: piu' accesa
       const wave = done > 0 ? 0.85 + 0.15 * Math.sin(i * 0.32 - t * 2.2) : 1;
-      let b = (0.26 + 0.36 * warm + 0.45 * fresh * (1 - done)) * beat * wave;
+      let b = (0.26 + 0.36 * warm + (0.45 + 0.4 * hat) * fresh * (1 - done)) * beat * wave;
       if (barTop[k]) b += 0.35 + 0.25 * kick;
+      P.pos[k * 3 + 1] = YB + (barY[k] - YB) * lift[i];
       paint(P, k, RR * b, RG * b, RB * b, 0.02);
     }
 
     // Linea, con la testa piu' accesa.
+    // Sul rullante una frustata corre lungo la linea, da sinistra fino alla testa, in tre
+    // quarti di battito.
+    const whipAt = head * Math.min(1, ctx.snareAge / 0.75);
+    const whip = 0.16 * move * ctx.snare * ctx.sign;
     const bLine = 0.55 + 0.2 * kick + 0.15 * done;
     for (let k = 0; k < N_LINE; k++) {
       const i = I_LINE + k;
       const gap = head - lineF[k];
       if (gap < 0) { P.size[i] = 0; continue; }
+      P.pos[i * 3 + 1] = lineY[k] + whip * bump(lineF[k] - whipAt, 4);
       const tip = gap < 2.5 && done < 1 ? (1 - gap / 2.5) * (1 - gap / 2.5) * (1 - done) : 0;
       const b = bLine + 0.6 * tip;
       paint(P, i, WR * b, WG * b, WB * b, 0.022 + 0.014 * tip);
@@ -383,7 +412,7 @@ function makeGlobe(atlas) {
   }
   const cosT = Math.cos(TILT), sinT = Math.sin(TILT);
 
-  const g = { land: null, air: null, sea: null, seaMask: null, nx: 0, ny: 0, nz: 0, cy: 1, sy: 0, vx: 0, vy: 0, vz: 1, l0: LIMB0, l1: LIMB1 };
+  const g = { land: null, air: null, sea: null, seaMask: null, nx: 0, ny: 0, nz: 0, cy: 1, sy: 0, vx: 0, vy: 0, vz: 1, l0: LIMB0, l1: LIMB1, R: GLOBE_R };
 
   // Tabelle per punto, costruite una volta sola quando l'atlante e' arrivato. Ogni mappa diventa
   // una "forza" con segno in −1..1 (la curva di contrasto e' gia' applicata: nel ciclo si interpola).
@@ -411,8 +440,9 @@ function makeGlobe(atlas) {
 
   // eye: dov'e' la camera. Il globo mostra la faccia rivolta a lei, cosi' la regia puo' girargli
   // attorno; da vicino il bordo visibile si stringe (si vede meno di mezza sfera).
-  g.setYaw = (spin, eye) => {
-    const yaw = spin * (TAU / 16) + 0.4;
+  // twist: lo scatto del rullante, in radianti (il globo gira di colpo e torna).
+  g.setYaw = (spin, eye, twist = 0) => {
+    const yaw = spin * (TAU / 16) + 0.4 + twist;
     g.cy = Math.cos(yaw); g.sy = Math.sin(yaw);
     if (!eye) return;
     const dx = eye.x, dy = eye.y - GLOBE_Y, dz = eye.z;
@@ -434,16 +464,25 @@ function makeGlobe(atlas) {
 
   // Scrive la sfera: per ogni punto visibile chiama shade(i, facing), che lascia colore e
   // misura in g.o; i punti dietro si spengono senza altro calcolo.
-  g.o = { r: 0, g: 0, b: 0, s: 0 };
+  // Il raggio e' g.R (la cassa lo gonfia: lo decide la scena); shade puo' lasciare in g.o.lift
+  // di quanto il punto si alza dalla superficie.
+  g.o = { r: 0, g: 0, b: 0, s: 0, lift: 0 };
   g.sphere = (ctx, shade) => {
     const P = ctx.P;
     const o = g.o;
+    const R = g.R;
     for (let i = 0; i < N_GLOBE; i++) {
       const facing = g.turn(ux[i], uy[i], uz[i]);
       const j = i * 3;
-      P.pos[j] = g.nx * GLOBE_R; P.pos[j + 1] = g.ny * GLOBE_R + GLOBE_Y; P.pos[j + 2] = g.nz * GLOBE_R;
-      if (facing === 0) { P.size[i] = 0; continue; }
+      if (facing === 0) {
+        P.pos[j] = g.nx * R; P.pos[j + 1] = g.ny * R + GLOBE_Y; P.pos[j + 2] = g.nz * R;
+        P.size[i] = 0;
+        continue;
+      }
+      o.lift = 0;
       shade(i, facing);
+      const r = R + o.lift;
+      P.pos[j] = g.nx * r; P.pos[j + 1] = g.ny * r + GLOBE_Y; P.pos[j + 2] = g.nz * r;
       P.col[j] = o.r; P.col[j + 1] = o.g; P.col[j + 2] = o.b;
       P.size[i] = o.s;
     }
@@ -459,16 +498,17 @@ function makeGlobe(atlas) {
   };
 
   // Anello: parte in alto e gira in senso orario. fn(frazione 0..1) lascia colore e misura in g.o.
-  g.ring = (ctx, fn) => {
+  // scale: il rullante lo fa scattare in fuori.
+  const ringS = Float32Array.from({ length: N_RING }, (_, k) => Math.sin((k / N_RING) * TAU));
+  const ringC = Float32Array.from({ length: N_RING }, (_, k) => Math.cos((k / N_RING) * TAU));
+  g.ring = (ctx, fn, scale = 1) => {
     const P = ctx.P;
     const o = g.o;
+    const R = RING_R * scale;
     for (let k = 0; k < N_RING; k++) {
       const i = I_RING + k;
-      if (ctx.fresh) {
-        const th = (k / N_RING) * TAU;
-        const j = i * 3;
-        P.pos[j] = Math.sin(th) * RING_R; P.pos[j + 1] = GLOBE_Y + Math.cos(th) * RING_R; P.pos[j + 2] = 0;
-      }
+      const j = i * 3;
+      P.pos[j] = ringS[k] * R; P.pos[j + 1] = GLOBE_Y + ringC[k] * R; P.pos[j + 2] = 0;
       fn(k / N_RING);
       paint(P, i, o.r, o.g, o.b, o.s);
     }
@@ -489,9 +529,11 @@ function makeGlobe(atlas) {
 
 // Colore di un'anomalia: sotto la soglia il punto resta neutro e fioco, sopra prende la tinta
 // piena (rosso caldo, ghiaccio freddo). Niente mezze tinte: bianco piu' rosso fa rosa.
-function anomaly(o, s, facing, nr, ng, nb, hotGain) {
+// lift: di quanto le zone calde si alzano dalla superficie (sulla cassa: la febbre che batte).
+function anomaly(o, s, facing, nr, ng, nb, hotGain, lift = 0) {
   const f = s < 0 ? -s : s;
   const w = f <= 0.06 ? 0 : f >= 0.28 ? 1 : smooth((f - 0.06) / 0.22);
+  if (s > 0) o.lift = lift * f * w;
   const v = (s > 0 ? 0.22 + hotGain * f : 0.2 + 0.6 * f) * w * facing;
   const k = (1 - w) * facing;
   if (s > 0) { o.r = nr * k + RR * v; o.g = ng * k + RG * v; o.b = nb * k + RB * v; }
@@ -526,10 +568,14 @@ function makeAir(g) {
   const TICKS = [1993, 2000, 2010, 2020, 2025];
 
   return function fill(ctx) {
-    const { P, bar, spin, t, kick, n } = ctx;
+    const { P, bar, spin, t, kick, move, n } = ctx;
     g.prepare();
-    g.setYaw(spin, ctx.eye);
-    const year = Y0 + (Y1 - Y0) * ramp(bar, 0.8, 11.5);
+    // La cassa gonfia il mondo e alza le zone calde; il rullante gli da' uno scatto.
+    g.setYaw(spin, ctx.eye, 0.08 * move * ctx.snare * ctx.sign);
+    g.R = GLOBE_R * (1 + 0.05 * move * kick);
+    const lift = 0.16 * move * kick;
+    // (un anno a ogni colpo, o quasi)
+    const year = Y0 + (Y1 - Y0) * ramp(ctx.step, 0.8, 11.5);
     const fr = g.bracket(g.air, year);
     const land = g.land;
     const o = g.o;
@@ -538,7 +584,7 @@ function makeAir(g) {
     g.sphere(ctx, (i, facing) => {
       const base = land && land[i] ? 0.3 : 0.085;
       if (!fr) { const b = (land ? base : 0.16) * facing; o.r = WR * b; o.g = WG * b; o.b = WB * b; o.s = 0.021; return; }
-      anomaly(o, fr.a[i] + (fr.b[i] - fr.a[i]) * fr.mix, facing, WR * base, WG * base, WB * base, hot);
+      anomaly(o, fr.a[i] + (fr.b[i] - fr.a[i]) * fr.mix, facing, WR * base, WG * base, WB * base, hot, lift);
     });
 
     if (ctx.fresh) {
@@ -561,6 +607,8 @@ function makeAir(g) {
       const isCur = i === cur && done < 1;
       if (isCur && i > 0 && v[3] > (head - cur) * 3 + 0.08) { P.size[idx] = 0; continue; }
       let b = isCur ? 0.8 + 0.45 * kick : 0.36 + 0.12 * kick;
+      // le colonne rimbalzano dalla base sulla cassa, quella dell'anno in corso di piu'
+      P.pos[idx * 3 + 1] = YB + (v[1] - YB) * (1 + move * kick * (isCur ? 0.2 : 0.09));
       if (i === record && done > 0) b = lerp(b, 0.85 + 0.4 * kick, done);
       if (v[4]) b += 0.3;
       b *= show;
@@ -603,10 +651,12 @@ function makeOcean(g, atlas) {
   const D2R = Math.PI / 180;
 
   return function fill(ctx) {
-    const { P, bar, spin, kick, dt, n } = ctx;
+    const { P, bar, spin, kick, dt, move, n } = ctx;
     g.prepare();
-    g.setYaw(spin, ctx.eye);
-    const year = 1993 + 32 * ramp(bar, 0.8, 8.2);
+    g.setYaw(spin, ctx.eye, 0.08 * move * ctx.snare * ctx.sign);
+    g.R = GLOBE_R * (1 + 0.05 * move * kick);
+    const lift = 0.16 * move * kick;
+    const year = 1993 + 32 * ramp(ctx.step, 0.8, 8.2);
     const fr = g.bracket(g.sea, year);
     const mask = g.seaMask;
     const o = g.o;
@@ -619,7 +669,7 @@ function makeOcean(g, atlas) {
         o.r = WR * b; o.g = WG * b; o.b = WB * b; o.s = 0.017;
         return;
       }
-      anomaly(o, fr.a[i] + (fr.b[i] - fr.a[i]) * fr.mix, facing, IR * 0.13, IG * 0.13, IB * 0.13, hot);
+      anomaly(o, fr.a[i] + (fr.b[i] - fr.a[i]) * fr.mix, facing, IR * 0.13, IG * 0.13, IB * 0.13, hot, lift);
     });
 
     // Correnti: ogni scia segue il campo u, v reale (velocita' esagerata per vederla).
@@ -640,7 +690,7 @@ function makeOcean(g, atlas) {
       const facing = g.turn(cl * Math.sin(tlon[k] * D2R), Math.sin(tlat[k] * D2R), cl * Math.cos(tlon[k] * D2R));
       const life = tage[k] * (1 - tage[k]) * 4;
       const b = spd < 0.015 ? 0 : life * Math.min(1, 0.25 + spd * 1.8) * 0.5 * facing;
-      const R = GLOBE_R * 1.012;
+      const R = g.R * 1.012;
       put(P, i, g.nx * R, g.ny * R + GLOBE_Y, g.nz * R, lerp(IR, WR, 0.5) * b, lerp(IG, WG, 0.5) * b, lerp(IB, WB, 0.5) * b, b > 0 ? 0.017 : 0);
     }
 
@@ -654,7 +704,7 @@ function makeOcean(g, atlas) {
       if (f < E1) { o.r = IR * bSea; o.g = IG * bSea; o.b = IB * bSea; o.s = 0.03; }
       else if (f < E3) { o.r = WR * 0.3; o.g = WG * 0.3; o.b = WB * 0.3; o.s = 0.02; }
       else { o.r = RR * bAir; o.g = RG * bAir; o.b = RB * bAir; o.s = 0.05; }
-    });
+    }, 1 + 0.04 * move * ctx.snare);
     dust(ctx, I_TRACE + N_TRACE, n);
 
     ctx.trail = 0.8;
@@ -680,8 +730,13 @@ function makeFlow() {
   let phase = 0;
 
   return function fill(ctx) {
-    const { P, r1, r2, r3, bar, t, dt, kick, half, n } = ctx;
-    phase += dt * (0.085 + 0.06 * half);
+    const { P, r1, r2, r3, bar, t, dt, kick, half, move, n } = ctx;
+    // Il fiume avanza a ondate: quasi fermo fra un colpo e l'altro, uno scatto sulla cassa.
+    phase += dt * lerp(0.085 + 0.06 * half, 0.04 + 0.26 * kick, move);
+    // Sul rullante un'increspatura scende a valle; sulla cassa il fiume si allarga.
+    const ripAt = X_IN + X_LEN * Math.min(1, ctx.snareAge / 1.2);
+    const rip = 0.13 * move * ctx.snare * ctx.sign;
+    const swell = 1 + 0.07 * move * kick;
     const cf = smooth(ramp(bar, 9.4, 11)) * (1 - smooth(ramp(bar, 15, 16)));
     const wob = t * 1.6;
 
@@ -702,7 +757,8 @@ function makeFlow() {
         const kx = (x - 1.2) / 2.2;
         sink = (kx <= 0 ? 0 : kx >= 1 ? 1 : kx * kx * (3 - 2 * kx)) * (1 - cf);
       }
-      const y = yTrunk + (yBranch - yTrunk) * s + 0.022 * Math.sin(x * 4 + wob + i * 0.7) - sink * 0.22;
+      const y = 0.2 + (yTrunk + (yBranch - yTrunk) * s - 0.2) * swell + 0.022 * Math.sin(x * 4 + wob + i * 0.7) - sink * 0.22
+        + rip * bump(x - ripAt, 0.7);
       const hot = br === 0 ? s : cf * s;
       const edge = u < 0.05 ? u * 20 : u > 0.95 ? (1 - u) * 20 : 1;
       const b = (0.3 + 0.3 * kick * r3[i] + 0.12 * hot) * edge * (1 - sink);
@@ -749,7 +805,7 @@ function makeEmitters() {
   const xOf = (c) => (c - (NC - 1) / 2) * SPACING;
 
   return function fill(ctx) {
-    const { P, r3, bar, t, kick, n } = ctx;
+    const { P, r3, bar, t, kick, hat, move, n } = ctx;
     const ri = Math.min(READS.length - 1, Math.floor(bar / SEG));
     const rd = READS[ri];
     const k = smooth(ramp(bar - ri * SEG, 0, 1.1));
@@ -769,14 +825,20 @@ function makeEmitters() {
       }
     }
     const redCol = k > 0.5 ? rd.top : -1;
+    // Sul rullante le colonne si piegano di lato come canne, una di qua e una di la'.
+    const sway = 0.11 * move * ctx.snare * ctx.sign;
     for (let c = 0, i = 0; c < NC; c++) {
       const h = hgt[c];
       const red = c === redCol;
       const cr = red ? RR : WR, cg = red ? RG : WG, cb = red ? RB : WB;
+      const x0 = xOf(c) - ((COLS - 1) / 2) * PITCH;
+      const lean = sway * (c % 2 ? 1 : -1);
       for (let row = 0; row < ROWS; row++) {
         // Una riga buia ogni sei: i segmenti dello strumento.
-        const b = row % 6 === 5 ? 0 : row > h ? -1 : (0.55 + 0.35 * (row / (h > 1 ? h : 1))) * (row > h - 1.5 ? 1.6 : 1);
+        const b = row % 6 === 5 ? 0 : row > h ? -1 : (0.55 + 0.35 * (row / (h > 1 ? h : 1))) * (row > h - 1.5 ? 1.6 + 0.6 * hat : 1);
+        const xr = x0 + lean * (row / ROWS) * (row / ROWS);
         for (let col = 0; col < COLS; col++, i++) {
+          P.pos[i * 3] = xr + col * PITCH;
           if (b === 0) P.size[i] = 0;
           else if (b < 0) paint(P, i, WR * 0.045, WG * 0.045, WB * 0.045, 0.02);
           else paint(P, i, cr * b, cg * b, cb * b, 0.03);
@@ -813,12 +875,14 @@ function makeBudget() {
   const LEFT = -((GX - 1) / 2) * CELL;
 
   return function fill(ctx) {
-    const { P, bar, t, kick, n } = ctx;
+    const { P, bar, t, kick, hat, move, n } = ctx;
     const yearsIn = Math.max(0, (Date.now() - Date.UTC(BUDGET_15.fromYear, 0, 1)) / (365.25 * 864e5));
     const today = Math.min(TOTAL, yearsIn * BUDGET_15.perYear);
-    const burned = bar < 8.5
-      ? today * smooth(ramp(bar, 2.4, 5.4))
-      : lerp(today, TOTAL, Math.pow(ramp(bar, 8.5, 15), 1.15));
+    // (a passi: i quadrati bruciano a raffiche, una a ogni colpo)
+    const sb = ctx.step;
+    const burned = sb < 8.5
+      ? today * smooth(ramp(sb, 2.4, 5.4))
+      : lerp(today, TOTAL, Math.pow(ramp(sb, 8.5, 15), 1.15));
     const cur = Math.floor(burned);
 
     if (ctx.fresh) {
@@ -833,17 +897,30 @@ function makeBudget() {
       }
     }
     const bLit = 0.6 + 0.28 * kick;
+    // Sulla cassa i quadrati rimasti si gonfiano (quello che brucia di piu'); sul rullante la
+    // riga dove si sta bruciando rabbrividisce di lato.
+    const pump = 1 + 0.2 * move * kick;
+    const curRow = Math.floor(cur / GX);
+    const shiver = 0.08 * move * ctx.snare * ctx.sign;
     for (let cell = 0, i = 0; cell < TOTAL; cell++) {
-      let r, g, b, s;
+      let r, g, b, s, k = 1;
       if (cell < cur) {
         // Brace: quello che e' gia' stato emesso.
         const e = 0.16 + 0.06 * Math.sin(t * 2 + cell * 1.3);
         r = RR * e; g = RG * e; b = RB * e; s = 0.026;
       } else if (cell === cur && burned < TOTAL) {
-        const e = 1.7 - (burned - cur) * 1.1;
-        r = RR * e; g = RG * e; b = RB * e; s = 0.04;
-      } else { r = WR * bLit; g = WG * bLit; b = WB * bLit; s = 0.03; }
-      for (let d = 0; d < PER; d++, i++) paint(P, i, r, g, b, s);
+        const e = 1.7 - (burned - cur) * 1.1 + 0.5 * hat;
+        r = RR * e; g = RG * e; b = RB * e; s = 0.04; k = 1 + 0.45 * move * kick;
+      } else { r = WR * bLit; g = WG * bLit; b = WB * bLit; s = 0.03; k = pump; }
+      const row = Math.floor(cell / GX);
+      const cx = LEFT + (cell % GX) * CELL + (row === curRow ? shiver : 0);
+      const cy = TOP - row * CELL;
+      for (let d = 0; d < PER; d++, i++) {
+        const j = i * 3;
+        P.pos[j] = cx + ((d % DOTS) - (DOTS - 1) / 2) * DP * k;
+        P.pos[j + 1] = cy + (Math.floor(d / DOTS) - (DOTS - 1) / 2) * DP * k;
+        paint(P, i, r, g, b, s);
+      }
     }
 
     ctx.cam.x = Math.sin(t * 0.11) * 0.2; ctx.cam.y = 0.12; ctx.cam.ly = 0.12;
@@ -864,9 +941,14 @@ function makeBudget() {
 // scende fino a zero, e quando arriva a zero si chiude in bianco.
 function makeZero(g) {
   return function fill(ctx) {
-    const { bar, spin, kick, n } = ctx;
+    const { bar, spin, kick, move, n } = ctx;
     g.prepare();
-    g.setYaw(spin, ctx.eye);
+    // Il mondo batte finche' si emette: man mano che le emissioni scendono il battito si
+    // spegne, e a zero resta un respiro lento. La febbre che passa.
+    const fever = 1 - smooth(ramp(bar, 9, 13));
+    const breath = 0.5 - 0.5 * Math.cos(spin * Math.PI);
+    g.setYaw(spin, ctx.eye, 0.08 * move * ctx.snare * ctx.sign * fever);
+    g.R = GLOBE_R * (1 + move * (0.055 * kick * fever + 0.014 * breath * (1 - fever)));
     const sun = bar * (TAU / 8) + 1.2;
     const lx = Math.sin(sun) * 0.95, ly = 0.25, lz = Math.cos(sun) * 0.95;
     const land = g.land;
@@ -892,7 +974,7 @@ function makeZero(g) {
       const b = lit ? bLit : 0.12 * show;
       if (lit) { o.r = RR * b; o.g = RG * b; o.b = RB * b; } else { o.r = WR * b; o.g = WG * b; o.b = WB * b; }
       o.s = lit ? 0.03 : 0.016;
-    });
+    }, 1 + 0.04 * move * ctx.snare * fever);
     dust(ctx, I_TRACE, n);
 
     ctx.trail = 0.62;

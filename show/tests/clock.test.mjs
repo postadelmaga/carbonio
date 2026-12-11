@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { RhythmClock } from '../js/clock.js';
+import { RhythmClock, BeatFollower, OnsetDetector } from '../js/clock.js';
+import { STYLES, SOSPESO, voices, rollRate } from '../js/ritmo.js';
 import {
   SCENES,
   SCENE_BARS,
@@ -323,4 +324,145 @@ test('regia: la camera resta attorno alla figura; a movimento zero e\' quella de
     const first = shotsOf(id)[0];
     assert.ok(Math.max(...first.yaw.map(Math.abs)) <= 8 && !first.pitch && !first.roll, `${id}: prima inquadratura non frontale`);
   }
+});
+
+test('batteria: gli stili sono disegni di 16 sedicesimi', () => {
+  assert.deepEqual(STYLES.map((s) => s.id), ['dritto', 'spezzato', 'half', 'galoppo', 'sospeso']);
+  assert.equal(STYLES[SOSPESO].id, 'sospeso');
+  for (const st of STYLES) {
+    for (const v of ['k', 's', 'h']) assert.match(st[v], /^[xo.]{16}$/, `${st.id}.${v}`);
+    assert.ok(st.name && st.hint);
+  }
+  // ogni stile con la cassa la mette sull'uno
+  for (const st of STYLES) if (!st.breath) assert.equal(st.k[0], 'x');
+  assert.equal(STYLES[SOSPESO].k, '.'.repeat(16));
+});
+
+test('batteria: inviluppi, verso dello scatto, fill di fine frase, rullata', () => {
+  const D = STYLES[0];
+  const at = (beat, st = D, opts) => voices(beat, st, opts, {});
+  assert.equal(at(4).kick, 1);                       // sul quarto la cassa e' piena
+  assert.equal(at(4).kickAge, 0);
+  assert.ok(at(4.5).kick < 0.1 && at(4.5).kick > 0);
+  assert.equal(at(5).snare, 1);                      // rullante sul 2 e sul 4
+  assert.equal(at(7).snare, 1);
+  assert.ok(at(6).snare < 0.01);
+  assert.notEqual(at(5).snareN % 2, at(7).snareN % 2, 'lo scatto alterna il verso');
+  assert.equal(at(4.5).hat, 1);                      // charleston in levare
+  // i passi dei grafici: l'ultimo colpo e quello prima
+  assert.ok(Math.abs(at(6.3).hitAge - 0.3) < 1e-9 && Math.abs(at(6.3).hitPrev - 1.3) < 1e-9);
+  // fill: solo nella quarta battuta di ogni frase (quarti 12–16), sull'ultimo quarto
+  assert.ok(at(15.5).snare > 0.9, 'nel fill il rullante batte anche sul levare');
+  assert.ok(at(3.5).snare < 0.05, 'fuori dal fill no');
+  assert.ok(at(15.5, D, { fill: false }).snare < 0.05);
+  // half-time: una cassa a battuta, rullante sul 3
+  assert.equal(at(8, STYLES[2]).kick, 1);
+  assert.ok(at(9, STYLES[2]).kick < 0.01);
+  assert.equal(at(10, STYLES[2]).snare, 1);
+  // sospeso: niente colpi, solo un respiro lento; i grafici tornano lisci
+  const S = STYLES[SOSPESO];
+  for (let b = 0; b < 16; b += 0.13) {
+    const v = at(b, S);
+    assert.ok(v.kick >= 0 && v.kick <= 0.33 && v.snare === 0 && v.kickAge === 99 && v.hitAge === 99);
+  }
+  // rullata: colpi fitti e regolari, e la cassa tace se la carica e' tenuta a mano
+  for (let b = 20; b < 21; b += 0.07) {
+    const v = at(b, D, { roll: 4, mute: true });
+    assert.ok(v.snareAge < 0.25 && v.kickGain === 0 && v.kickAge === 99);
+  }
+  assert.deepEqual([0, 3.9, 4, 7.9, 8, 30].map(rollRate), [2, 2, 4, 4, 8, 8]);
+  // tutto resta fra 0 e 1, in ogni stile, in ogni punto
+  for (const st of STYLES) for (let b = 0; b < 32; b += 0.03) {
+    const v = at(b, st);
+    for (const k of ['kick', 'snare', 'hat']) assert.ok(v[k] >= 0 && v[k] <= 1, `${st.id} ${k} a ${b}`);
+  }
+});
+
+// Una serata finta: casse a `bpm` veri, il clock parte con BPM e fase sbagliati. Le casse si
+// riconoscono con 40 ms di ritardo, come dal microfono.
+function night(follower, clock, { bpm, seconds, kicks = () => true, energy = () => 0.4 }) {
+  const dt = 1 / 60, beat = 60 / bpm, lag = 0.04;
+  let next = 0, worst = 0;
+  const pending = [];
+  for (let t = 0; t < seconds; t += dt) {
+    clock.step(dt);
+    let onset = false;
+    while (next * beat <= t) {
+      if (kicks(next * beat)) {
+        pending.push(next * beat + lag);
+        // quanto dista il quarto del clock dalla cassa vera, in quarti (misurato sugli ultimi 5 s)
+        const e = clock.beatFloat - (t - next * beat) / clock.beatDuration;
+        if (t > seconds - 5) worst = Math.max(worst, Math.abs(e - Math.round(e)));
+      }
+      next++;
+    }
+    if (pending.length && pending[0] <= t) { pending.shift(); onset = true; }
+    if (follower) follower.update(clock, onset, energy(t), dt);
+  }
+  return worst;
+}
+
+test('microfono: il clock resta agganciato alla cassa anche con un tap sbagliato', () => {
+  const start = () => { const c = new RhythmClock(140); c.nudge(70); return c; };   // 0,3 BPM e 70 ms fuori
+  const free = night(null, start(), { bpm: 140.3, seconds: 90 });
+  const clock = start();
+  const held = night(new BeatFollower(), clock, { bpm: 140.3, seconds: 90 });
+  assert.ok(free > 0.15, `senza aggancio deriva (${free.toFixed(3)} quarti)`);
+  assert.ok(held < 0.05, `con l'aggancio resta sul colpo (${held.toFixed(3)} quarti)`);
+  assert.ok(clock.bpm >= 140.1 && clock.bpm <= 140.5, `i BPM si avvicinano a quelli veri (${clock.bpm})`);
+  // non scappa: da 140 scelti a mano non si allontana piu' di 3 BPM nemmeno con musica a 150
+  const far = new RhythmClock(140);
+  night(new BeatFollower(), far, { bpm: 150, seconds: 120 });
+  assert.ok(Math.abs(far.bpm - 140) <= 3.001);
+});
+
+test('microfono: senza cassa lo stile si sospende, e torna quando rientra', () => {
+  const f = new BeatFollower();
+  const c = new RhythmClock(140);
+  const beat = 60 / 140;
+  // 20 s di cassa, 10 s di musica senza cassa, poi la cassa rientra
+  night(f, c, { bpm: 140, seconds: 20 });
+  assert.equal(f.suspended, false);
+  night(f, c, { bpm: 140, seconds: 10 * beat, kicks: () => false });
+  assert.equal(f.suspended, true, 'dopo due battute senza cassa');
+  night(f, c, { bpm: 140, seconds: 3 * beat });
+  assert.equal(f.suspended, false, 'alla seconda cassa torna lo stile scelto');
+  // il silenzio non e' una pausa della musica: niente sospeso
+  night(f, c, { bpm: 140, seconds: 10, kicks: () => false, energy: () => 0 });
+  assert.equal(f.suspended, false);
+  // e chi non ha mai sentito una cassa (microfono lontano) non sospende niente
+  const deaf = new BeatFollower();
+  night(deaf, new RhythmClock(140), { bpm: 140, seconds: 20, kicks: () => false });
+  assert.equal(deaf.suspended, false);
+});
+
+test('microfono: la cassa si riconosce dal salto dei bassi, a qualunque volume', () => {
+  // Livello dei bassi come lo da' l'analizzatore: sale di colpo sulla cassa, poi cala.
+  const run = ({ floor, peak, kicks = true, seconds = 12, period = 428 }) => {
+    const d = new OnsetDetector();
+    const hits = [];
+    for (let ms = 0; ms < seconds * 1000; ms += 1000 / 60) {
+      const since = ms % period;
+      const level = kicks ? floor + (peak - floor) * Math.exp(-since / 260) : floor + 0.01 * Math.sin(ms / 90);
+      if (d.push(level, ms) > 0) hits.push(ms);
+    }
+    return hits;
+  };
+  const expected = Math.floor(12000 / 428);
+  // volume alto (il caso che prima non funzionava: livello sempre vicino al massimo), medio, basso
+  for (const [floor, peak] of [[0.02, 1], [0.01, 0.3], [0.0005, 0.01]]) {
+    const hits = run({ floor, peak });
+    assert.ok(Math.abs(hits.length - expected) <= 2, `fra ${floor} e ${peak}: ${hits.length} colpi su ${expected}`);
+    // dopo l'avvio ogni colpo cade entro due fotogrammi dall'attacco vero
+    for (const ms of hits.slice(3)) assert.ok(ms % 428 < 40, `colpo a ${Math.round(ms % 428)} ms dall'attacco`);
+  }
+  // dopo una serie di casse, i suoni piccoli di una pausa (cento volte meno) non contano
+  const d = new OnsetDetector();
+  let late = 0;
+  for (let ms = 0; ms < 30000; ms += 1000 / 60) {
+    const since = ms % 428;
+    const level = ms < 10000 ? 0.02 + 0.9 * Math.exp(-since / 120) : 0.002 + 0.006 * Math.exp(-since / 60);
+    if (d.push(level, ms) > 0 && ms > 10500) late++;
+  }
+  assert.equal(late, 0, 'i charleston della pausa non sono casse');
 });

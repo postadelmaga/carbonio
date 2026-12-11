@@ -14,6 +14,7 @@ export const POINT_VERT = /* glsl */ `
   uniform float uJit;          // di quanto trema ogni punto
   uniform float uRing;         // raggio dell'onda del colpo di cassa, dal centro del quadro
   uniform float uRingAmp;      // quanto l'onda spinge i punti verso chi guarda (0 = nessuna onda)
+  uniform float uSnap;         // lo scatto del rullante: una frustata di lato, con segno
   varying vec3 vColor;
 
   void main() {
@@ -27,6 +28,7 @@ export const POINT_VERT = /* glsl */ `
     // restano dove sono, quindi i voli fra frase e figura non ne sanno niente.
     vec3 p = position + aSwirl * uBreak
       + sin(uTime * vec3(71.0, 83.0, 67.0) + aSwirl * 40.0) * uJit;
+    p.x += uSnap * sin(position.y * 2.6 + 0.8);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     float ring = 0.0;
     if (uRingAmp > 0.0) {

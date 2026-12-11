@@ -136,7 +136,9 @@ TELE_COMANDI  = {'avvia', 'play', 'scena', 'passo', 'bpm', 'sync', 'nudge', 'res
                  'grana', 'glitch', 'loop', 'scritte', 'buio',
                  # regia avanzata: fader, velocita', pad tenuti premuti, messaggio
                  'master', 'scia', 'disturbo', 'colpo', 'tempo', 'specchio',
-                 'strobo', 'fermo', 'rullo', 'testo', 'reset'}   # lista chiusa
+                 'strobo', 'fermo', 'rullo', 'testo', 'reset',
+                 # batteria: stile, quanto si muovono le figure, la carica (pad)
+                 'ritmo', 'moto', 'carica'}                      # lista chiusa
 # Il messaggio scritto dal telefono ('testo') e' l'unico comando che porta una
 # stringa: corta, e fatta solo di lettere, cifre, spazi e pochi segni. Lo schermo
 # la ripulisce di nuovo e la compone con i punti luce: non finisce mai in HTML.

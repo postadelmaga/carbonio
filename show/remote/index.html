@@ -83,9 +83,22 @@
   <!-- Regia avanzata: chiusa finche' non serve, cosi' il telecomando semplice resta semplice -->
   <button id="b-adv" class="k wide adv-toggle" type="button" aria-expanded="false" aria-controls="adv">Avanzate<small>fader · velocità · pad · messaggio</small></button>
   <div id="adv" hidden>
+    <h2>Batteria <small>il disegno di cassa e rullante che muove le figure</small></h2>
+    <section class="row c3" id="styles">
+      <button class="k" type="button" data-style="0">Dritto<small>cassa in quattro</small></button>
+      <button class="k" type="button" data-style="1">Spezzato<small>cassa sincopata</small></button>
+      <button class="k" type="button" data-style="2">Half-time<small>lento e pesante</small></button>
+    </section>
+    <section class="row c3">
+      <button class="k" type="button" data-style="3">Galoppo<small>cassa e due sedicesimi</small></button>
+      <button class="k" type="button" data-style="4">Sospeso<small id="style-auto">senza cassa</small></button>
+      <button class="k pad danger" type="button" data-hold="carica" data-v="1" data-bit="8">Carica<small>tieni: rullata · lascia: colpo</small></button>
+    </section>
+
     <h2>Fader <small>due tocchi: torna al valore di partenza</small></h2>
     <section class="faders">
       <div class="fader" data-fx="master" data-k="ms" data-def="100" role="slider" aria-label="Master: luce di tutto" tabindex="0"><i></i><span class="f-name">Master</span><span class="f-val">100</span></div>
+      <div class="fader" data-fx="moto" data-k="mo" data-def="100" role="slider" aria-label="Movimento delle figure" tabindex="0"><i></i><span class="f-name">Movimento<small>camera, stacchi, batteria</small></span><span class="f-val">100</span></div>
       <div class="fader" data-fx="scia" data-k="sc" data-def="50" role="slider" aria-label="Scia" tabindex="0"><i></i><span class="f-name">Scia</span><span class="f-val">50</span></div>
       <div class="fader" data-fx="colpo" data-k="co" data-def="0" role="slider" aria-label="Colpo: la luce pompa sulla cassa" tabindex="0"><i></i><span class="f-name">Colpo<small>pompa sulla cassa</small></span><span class="f-val">0</span></div>
       <div class="fader" data-fx="disturbo" data-k="di" data-def="0" role="slider" aria-label="Disturbo: interferenza fissa" tabindex="0"><i></i><span class="f-name">Disturbo<small>interferenza fissa</small></span><span class="f-val">0</span></div>
@@ -117,7 +130,7 @@
     </form>
     <p id="msg-preview" class="msg-preview" aria-live="polite"></p>
 
-    <button id="b-reset" class="k wide small" type="button">Azzera gli effetti<small>fader, velocità, specchio, pad</small></button>
+    <button id="b-reset" class="k wide small" type="button">Azzera gli effetti<small>fader, velocità, specchio, pad (lo stile della batteria resta)</small></button>
   </div>
 
   <p class="foot">Lo schermo intero si accende solo dal computer (tasto <kbd>F</kbd>): i browser non lo lasciano fare da lontano.</p>

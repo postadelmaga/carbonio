@@ -205,6 +205,9 @@ function run(roomCode) {
   // Velocita' dello show rispetto al BPM, e specchio (no → sinistra/destra → a quattro).
   const rateKeys = [...document.querySelectorAll('[data-rate]')];
   for (const el of rateKeys) press(el, () => send('tempo', Number(el.dataset.rate), { tm: Number(el.dataset.rate), vel: Number(el.dataset.rate), bf: barNow(), t: client.serverNow() }));
+  // Lo stile della batteria: il disegno di cassa, rullante e charleston che muove le figure.
+  const styleKeys = [...document.querySelectorAll('[data-style]')];
+  for (const el of styleKeys) press(el, () => send('ritmo', Number(el.dataset.style), { rt: Number(el.dataset.style) }));
   const MIRROR = ['no', 'sinistra ↔ destra', 'a quattro'];
   press($('b-mirror'), () => { if (!st) return; const sp = (((st.sp | 0) + 1) % 3); send('specchio', sp, { sp }); });
 
@@ -259,7 +262,7 @@ function run(roomCode) {
 
   press($('b-reset'), () => {
     for (const f of faders) { clearTimeout(f.timer); f.timer = null; f.show(f.def); }
-    send('reset', 0, { ms: 100, sc: 50, di: 0, co: 0, tm: 1, vel: 1, sp: 0, pad: 0 });
+    send('reset', 0, { ms: 100, sc: 50, di: 0, co: 0, mo: 100, tm: 1, vel: 1, sp: 0, pad: 0 });
   });
 
   // ── Schermo acceso finche' la pagina e' aperta ───────────────────────────
@@ -307,6 +310,13 @@ function run(roomCode) {
     // avanzate
     for (const f of faders) if (!f.drag && !f.timer) f.show(st[f.key] ?? f.def);
     rateKeys.forEach((el) => set(el, Number(el.dataset.rate) === (st.tm ?? 1)));
+    // lo stile scelto; se il microfono non sente piu' la cassa lo show e' passato da solo a «sospeso»
+    styleKeys.forEach((el) => {
+      const i = Number(el.dataset.style);
+      set(el, i === (st.rt | 0));
+      el.classList.toggle('is-auto', !!st.au && i === 4 && (st.rt | 0) !== 4);
+    });
+    text($('style-auto'), st.au && (st.rt | 0) !== 4 ? 'ora: il microfono non sente cassa' : 'senza cassa');
     set($('b-mirror'), !!st.sp);
     text($('mirror-name'), MIRROR[st.sp | 0] || MIRROR[0]);
     // un pad acceso sullo schermo ma non sotto questo dito (un altro telefono, o un «lascia» perso)

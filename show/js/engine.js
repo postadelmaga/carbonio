@@ -17,6 +17,7 @@ import { POINT_VERT, POINT_FRAG, QUAD_VERT, TRAIL_FRAG, BLUR_FRAG, DOWN_FRAG, FI
 import { SCENES, SCENE_BARS, LIGHT, ALERTS, stagesOf } from './data.js';
 import { textPoints, fontEpoch, fontReady, TEXT_BOX } from './text-points.js';
 import { direct, frame } from './regia.js';
+import { STYLES, voices, rollRate } from './ritmo.js';
 
 export const N = 40000;
 export const FOV = 35;
@@ -158,7 +159,7 @@ export class Engine {
       blending: THREE.AdditiveBlending,
       uniforms: {
         uPxPerUnit: { value: 1000 }, uTime: { value: 0 },
-        uBreak: { value: 0 }, uJit: { value: 0 }, uRing: { value: 0 }, uRingAmp: { value: 0 },
+        uBreak: { value: 0 }, uJit: { value: 0 }, uRing: { value: 0 }, uRingAmp: { value: 0 }, uSnap: { value: 0 },
       },
     });
     this.points = new THREE.Points(geom, this.pointMat);
@@ -189,6 +190,15 @@ export class Engine {
     this._aim = { x: 0, y: 0.1, z: 7.2, lx: 0, ly: 0.1, lz: 0, roll: 0 };
     this._shotKey = '';
     this._roll = 0;
+    // La batteria (ritmo.js): lo stile scelto dalla regia, quello imposto dal microfono quando la
+    // cassa sparisce (−1 = nessuno), e la carica tenuta a mano: rullata finche' dura, colpo al rilascio.
+    this.style = 0;
+    this.autoStyle = -1;
+    this.carica = false;
+    this._caricaAt = -1;
+    this._drop = 0;
+    this._dropBeat = -99;
+    this._drum = {};
     this._sceneIdx = -1;
     this._lastBar = 0;
     this._stageKey = '';
@@ -208,6 +218,9 @@ export class Engine {
     this.ctx = {
       n: N, P: this.target, r1: this.r1, r2: this.r2, r3: this.r3,
       bar: 0, spin: 0, t: 0, dt: 0.016, kick: 0, half: 0, bass: 0, high: 0,
+      // la batteria: rullante e charleston (0..1), il verso dello scatto (±1), quanto ci si muove
+      // (0..1) e il tempo della figura che avanza a passi sui colpi invece che liscio
+      snare: 0, snareAge: 99, hat: 0, sign: 1, move: 1, step: 0,
       cam: { x: 0, y: 0.1, z: 7.2, lx: 0, ly: 0.1, lz: 0 },
       eye: { x: 0, y: 0.1, z: 7.2 },   // dov'e' davvero la camera (i globi mostrano la faccia che guarda lei)
       trail: 0.8, labels: [], readout: '',
@@ -314,6 +327,13 @@ export class Engine {
     this._glitch = Math.max(this._glitch, amount);
   }
 
+  // Il rilascio della carica: il colpo grosso. La figura esplode e si ricompone, parte l'onda.
+  drop(beat) {
+    this._drop = 1;
+    this._dropBeat = beat;
+    this.triggerGlitch(0.6 * this._motion);
+  }
+
   // Il segnale salta: neve, buchi e il quadro che rulla, per una frazione di secondo.
   triggerLoss(amount = 0.8) {
     this._loss = Math.max(this._loss, amount);
@@ -342,7 +362,6 @@ export class Engine {
     ctx.spin = rhythm.barFloat;
     ctx.t = this.time;
     ctx.dt = dt;
-    ctx.kick = audio.kick;
     ctx.half = rhythm.halfPulse;
     ctx.bass = audio.bass;
     ctx.high = audio.high;
@@ -389,11 +408,44 @@ export class Engine {
     const isText = stage.kind === 'text';
     const isSnow = stage.kind === 'snow';
 
+    // La regia: a che inquadratura e' la figura, se si sta rompendo, se e' nella battuta di carica.
+    const dir = this._dir;
+    if (!isText && !isSnow) {
+      const next = plan.stages[si + 1];
+      direct(stage.start, next ? next.start : plan.bars, bar, dir);
+    } else { dir.shot = 0; dir.k = 0; dir.brk = 0; dir.charge = 0; dir.rate = 1; dir.fresh = false; }
+
+    // La batteria: cassa, rullante e charleston dello stile in corso. Col microfono acceso la
+    // cassa e' quella che si sente davvero, e la forza degli altri segue la musica.
+    const beat = rhythm.beatFloat;
+    if (this.carica && (this._caricaAt < 0 || beat < this._caricaAt)) this._caricaAt = beat;
+    if (!this.carica && this._caricaAt >= 0) { this._caricaAt = -1; this.drop(beat); }
+    const held = this.carica ? beat - this._caricaAt : 0;
+    const roll = this.carica ? rollRate(held) : dir.rate > 1 ? dir.rate : 0;
+    const drum = voices(beat, STYLES[this.autoStyle >= 0 ? this.autoStyle : this.style] || STYLES[0], { roll, mute: this.carica }, this._drum);
+    this._drop *= Math.exp(-dt * 3.2);
+    ctx.kick = Math.max(audio.live ? Math.max(audio.kick, drum.kick * 0.6) : drum.kick, this._drop);
+    ctx.snare = drum.snare * (audio.live ? 0.6 + 0.5 * (audio.mid || 0) : 1);
+    ctx.hat = drum.hat * (audio.live ? 0.4 + 0.9 * audio.high : 1);
+    ctx.sign = drum.snareN % 2 ? 1 : -1;
+    ctx.snareAge = drum.snareAge;
+    ctx.move = this._motion;
+
     // La figura: il suo tempo va da 0 a 16 qualunque sia lo spazio che le frasi le lasciano.
     // Si calcola quando e' in scena, e ancora mentre collassa nella frase finale.
     const figureLive = !isText || (fl.from === 'figure' && tau < 1 && this._filledScene === info.index);
     if (figureLive) {
-      ctx.bar = clamp01((bar - plan.figStart) / (plan.figEnd - plan.figStart)) * SCENE_BARS;
+      const figT = (b) => clamp01((b - plan.figStart) / (plan.figEnd - plan.figStart)) * SCENE_BARS;
+      ctx.bar = figT(bar);
+      // I grafici crescono a passi: a ogni colpo (cassa o rullante) la testa scatta dov'era
+      // arrivato il tempo liscio, e li' aspetta il colpo dopo. Senza colpi resta liscia.
+      let step = ctx.bar;
+      if (drum.hitAge < 2 && !roll) {
+        const from = figT(bar - Math.min(drum.hitPrev, drum.hitAge + 1) / 4);
+        const u = 1 - Math.min(1, drum.hitAge / 0.3);
+        step = from + (figT(bar - drum.hitAge / 4) - from) * (1 - u * u * u);
+      }
+      ctx.step = ctx.bar + (step - ctx.bar) * this._motion;
       ctx.fresh = this._filledScene !== info.index;
       this._filledScene = info.index;
       this.scenes[info.index]?.fill(ctx);
@@ -402,6 +454,7 @@ export class Engine {
       // La frase e' ferma: e' il momento di preparare la figura (il primo disegno di un globo
       // costa qualche fotogramma, e qui non si vede). Etichette e camera di questa prova si buttano.
       ctx.bar = 0;
+      ctx.step = 0;
       ctx.fresh = true;
       this._filledScene = info.index;
       this.scenes[info.index]?.fill(ctx);
@@ -450,14 +503,11 @@ export class Engine {
     // o ci collassa dentro. Dosa tutto il movimento della regia.
     this._motion += (this.motion - this._motion) * (1 - Math.exp(-dt * 4));
     const figOn = (isText || isSnow ? (figureLive ? 1 - smooth(tau * 3) : 0) : fl.from === 'figure' ? 1 : smooth((tau - 0.3) / 0.7)) * this._motion;
-    const dir = this._dir;
     const aim = this._aim;
     let snapCam = !!this._cutCam;
     this._cutCam = false;
     if (!isText && !isSnow) {
       // La figura: inquadratura della regia sopra la camera che la scena dichiara.
-      const next = plan.stages[si + 1];
-      direct(stage.start, next ? next.start : plan.bars, bar, dir);
       frame(aim, ctx.cam, SCENES[info.index].id, dir.shot, dir.k, this._motion, dir.count);
       const shotKey = `${stageKey}:${dir.shot}`;
       if (shotKey !== this._shotKey) {
@@ -470,7 +520,6 @@ export class Engine {
         this._shotKey = shotKey;
       }
     } else {
-      dir.shot = 0; dir.k = 0; dir.brk = 0; dir.charge = 0; dir.rate = 1; dir.fresh = false;
       aim.x = ctx.cam.x; aim.y = ctx.cam.y; aim.z = ctx.cam.z;
       aim.lx = ctx.cam.lx; aim.ly = ctx.cam.ly; aim.lz = ctx.cam.lz; aim.roll = 0;
       this._shotKey = '';
@@ -486,14 +535,18 @@ export class Engine {
     this.camLook.y += (aim.ly - this.camLook.y) * k;
     this.camLook.z += (aim.lz - this.camLook.z) * k;
     this._roll += (aim.roll - this._roll) * k;
+    // La carica tenuta a mano: la camera stringe piano sulla figura finche' dura.
+    const tense = this.carica ? Math.min(1, held / 8) : 0;
     // Il colpo di cassa: la camera fa un piccolo scatto in avanti, piu' deciso se i bassi spingono.
-    const punch = 1 - (0.022 + 0.03 * ctx.bass) * ctx.kick * figOn;
+    const punch = 1 - ((0.022 + 0.03 * ctx.bass) * ctx.kick + 0.12 * tense) * figOn;
     this.camera.position.set(
       this.camLook.x + (this.camPos.x - this.camLook.x) * punch,
       this.camLook.y + (this.camPos.y - this.camLook.y) * punch,
       this.camLook.z + (this.camPos.z - this.camLook.z) * punch,
     );
-    this.camera.up.set(Math.sin(this._roll), Math.cos(this._roll), 0);
+    // Il rullante: uno scatto dell'orizzonte, una volta di qua e una di la'.
+    const tilt = this._roll + 0.014 * ctx.snare * ctx.sign * figOn;
+    this.camera.up.set(Math.sin(tilt), Math.cos(tilt), 0);
     this.camera.lookAt(this.camLook);
     this.camera.updateMatrixWorld();
     ctx.eye.x = this.camera.position.x; ctx.eye.y = this.camera.position.y; ctx.eye.z = this.camera.position.z;
@@ -501,13 +554,20 @@ export class Engine {
     // I punti: l'onda sulla cassa (a ottavi e poi a sedicesimi durante la carica), la figura che
     // si rompe sullo stacco, il tremito degli alti.
     const pu = this.pointMat.uniforms;
-    const phase = (((rhythm.beatFloat * dir.rate) % 1) + 1) % 1;
+    // L'onda parte a ogni colpo di cassa dello stile (durante una rullata, a ogni colpo della
+    // rullata), e piu' grossa di tutte al rilascio della carica.
+    const dropAge = beat - this._dropBeat;
+    const dropping = dropAge >= 0 && dropAge < 1;
+    const phase = dropping ? dropAge : roll ? (beat * roll) % 1 : Math.min(1, drum.kickAge);
+    const gain = dropping ? 2 : roll ? 0.75 : drum.kickGain;
     const fade = (1 - phase) * Math.sqrt(1 - phase);
     pu.uTime.value = this.time;
     pu.uRing.value = phase * 6;
-    pu.uRingAmp.value = figOn * fade * (0.13 + 0.22 * ctx.bass) * (dir.rate > 1 ? 0.75 : 1) * (1 + 1.6 * (dir.fresh ? dir.brk : 0));
-    pu.uBreak.value = figOn * (dir.brk * 1.5 + dir.charge * 0.1);
-    pu.uJit.value = figOn * (0.02 * Math.max(0, ctx.high - 0.3) + 0.045 * dir.charge + (dir.fresh ? 0 : 0.12 * dir.brk));
+    pu.uRingAmp.value = figOn * fade * gain * (0.13 + 0.22 * ctx.bass) * (1 + 1.6 * (dir.fresh ? dir.brk : 0));
+    pu.uBreak.value = figOn * (dir.brk * 1.5 + dir.charge * 0.1 + tense * 0.12 + this._drop * 1.1);
+    pu.uJit.value = figOn * (0.006 * ctx.hat + (audio.live ? 0.02 * Math.max(0, ctx.high - 0.3) : 0)
+      + 0.045 * dir.charge + 0.04 * tense + (dir.fresh ? 0 : 0.12 * dir.brk));
+    pu.uSnap.value = figOn * 0.06 * ctx.snare * ctx.sign;
 
     const quick = fl.tune || fl.style === FLIGHTS.cut;
     this._render(isSnow ? 0.3 : tau < 1 ? (quick ? 0.5 : 0.9) : isText ? 0.72 : ctx.trail, rhythm, dt);

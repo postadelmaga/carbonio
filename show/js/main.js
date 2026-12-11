@@ -3,7 +3,8 @@
 // etichette e la riga della fonte, piccole.
 
 import { SCENES, TOTAL_BARS, sceneAtBar, startBarOfScene, tryFetchLiveNOAA, wrapMessage } from './data.js';
-import { RhythmClock, AudioReactivity } from './clock.js';
+import { RhythmClock, AudioReactivity, BeatFollower } from './clock.js';
+import { STYLES, SOSPESO } from './ritmo.js';
 import { AtlasData } from './atlas-data.js';
 import { Engine } from './engine.js';
 import { buildScenes } from './scenes.js';
@@ -19,13 +20,12 @@ const MODE_PARAM = { luce: 0, led: 1, ascii: 2 };
 
 const clock = new RhythmClock(initBpm);
 const audio = new AudioReactivity();
+const follower = new BeatFollower();
 const atlas = new AtlasData();
 const engine = new Engine($('stage'), { float8: params.get('float') === '0' });
 engine.scenes = buildScenes(atlas);
 // ?adapt=0 blocca la risoluzione (prove e riprese video).
 if (params.get('adapt') === '0') engine.adaptive = false;
-// ?moto=0 parte con le figure ferme (la regia: camera in viaggio, stacchi, onda sulla cassa); tasto D
-if (params.get('moto') === '0') engine.motion = 0;
 engine.prepareTexts();
 
 const modeParam = MODE_PARAM[(params.get('mode') || '').toLowerCase()];
@@ -45,15 +45,22 @@ if (initScene > 0) clock.seekBar(startBarOfScene(initScene));
 
 // ── Regia avanzata (dal telecomando) ───────────────────────────────────────
 // Fader, velocita', pad da tenere premuti. I fader vanno da 0 a 100 come sul telefono.
-const FX_DEFAULT = { master: 100, trail: 50, noise: 0, pump: 0, rate: 1, mirror: 0 };
-const fx = { ...FX_DEFAULT, strobe: 0, freeze: 0, roll: 0 };   // gli ultimi tre: ora (ms) fino a cui valgono, 0 = spenti
+// motion: quanto si muovono le figure (camera, stacchi, batteria); a 0 tornano ferme.
+const FX_DEFAULT = { master: 100, trail: 50, noise: 0, pump: 0, rate: 1, mirror: 0, motion: 100 };
+const fx = { ...FX_DEFAULT, strobe: 0, freeze: 0, roll: 0, charge: 0 };   // gli ultimi quattro: ora (ms) fino a cui valgono, 0 = spenti
+// ?moto=0 parte con le figure ferme (tasto D, o il fader «Movimento» del telefono) · ?ritmo=half sceglie lo stile
+if (params.get('moto') === '0') fx.motion = 0;
+{
+  const want = STYLES.findIndex((st) => st.id === (params.get('ritmo') || '').toLowerCase());
+  if (want >= 0) engine.style = want;
+}
 let mirrored = false;
 let rollLen = 0;          // lunghezza del loop di battuta in corso, in battute
 let rollStart = 0;
 const HOLD_MS = 8000;     // un pad tenuto premuto si rilascia da solo se il «lascia» non arriva
 function applyFx() {
   const now = performance.now();
-  for (const k of ['strobe', 'freeze', 'roll']) if (fx[k] && now > fx[k]) fx[k] = 0;
+  for (const k of ['strobe', 'freeze', 'roll', 'charge']) if (fx[k] && now > fx[k]) fx[k] = 0;
   const e = engine.fx;
   e.master = fx.master / 100;
   e.trail = (fx.trail - 50) / 50;
@@ -61,11 +68,13 @@ function applyFx() {
   e.pump = fx.pump / 100;
   e.mirror = fx.mirror;
   e.strobe = !!fx.strobe;
+  engine.motion = fx.motion / 100;
+  engine.carica = !!fx.charge;       // la rullata dura finche' il pad e' premuto; al rilascio il colpo
   // Allo specchio le etichette della figura finirebbero nel posto sbagliato: si tolgono.
   if (mirrored !== fx.mirror > 0) { mirrored = fx.mirror > 0; document.body.classList.toggle('fx-mirror', mirrored); }
 }
 function resetFx() {
-  Object.assign(fx, FX_DEFAULT, { strobe: 0, freeze: 0, roll: 0 });
+  Object.assign(fx, FX_DEFAULT, { strobe: 0, freeze: 0, roll: 0, charge: 0 });
 }
 
 // ── Fonte ──────────────────────────────────────────────────────────────────
@@ -199,6 +208,7 @@ function startShow(withFullscreen = false) {
 }
 
 async function toggleMic() {
+  follower.reset();
   if (audio.active) audio.stop();
   else if (!(await audio.start()) && audio.error) {
     $('load-status').textContent = `Microfono: ${audio.error}. Lo show segue il clock.`;
@@ -221,6 +231,7 @@ function syncHud() {
   $('hud-mic').classList.toggle('is-on', audio.active);
   $('btn-start-mic').classList.toggle('is-on', audio.active);
   $('hud-bpm').textContent = clock.bpm.toFixed(1);
+  $('hud-style').textContent = STYLES[engine.style].name;
   document.body.classList.toggle('clean', state.clean);
   $('blackout').hidden = !state.blackout;
 }
@@ -229,6 +240,13 @@ function pokeHud() {
   state.lastActivity = performance.now();
   $('hud').classList.remove('is-hidden');
   document.body.classList.remove('cursor-hidden');
+}
+
+// Lo spostamento fine della fase. Col microfono acceso sposta anche il punto a cui il clock si
+// aggancia, altrimenti l'aggancio lo riporterebbe indietro.
+function nudge(ms) {
+  clock.nudge(ms);
+  if (audio.active) follower.lagMs += ms;
 }
 
 const ACTIONS = {
@@ -241,11 +259,12 @@ const ACTIONS = {
   black: () => { state.blackout = !state.blackout; },
   fs: toggleFullscreen,
   fxReset: resetFx,
-  motion: () => { engine.motion = engine.motion > 0.5 ? 0 : 1; engine.triggerGlitch(0.3); },
+  motion: () => { fx.motion = fx.motion > 50 ? 0 : 100; engine.triggerGlitch(0.3); },
+  style: () => { engine.style = (engine.style + 1) % STYLES.length; },
   tap: () => { clock.tap(); },
   sync: () => { clock.resyncDownbeat(); engine.triggerGlitch(0.5); },
-  nudgeM: () => { clock.nudge(-25); },
-  nudgeP: () => { clock.nudge(25); },
+  nudgeM: () => { nudge(-25); },
+  nudgeP: () => { nudge(25); },
   mic: toggleMic,
   help: () => { $('help-modal').hidden = !$('help-modal').hidden; },
   remote: () => { $('remote-modal').hidden = !$('remote-modal').hidden; },
@@ -264,7 +283,7 @@ const REMOTE = {
   bpm: (v) => { clock.setBpm(clampNum(v, 80, 200)); },
   // L'uno della battuta era sotto il dito `age` millisecondi fa: si aggancia e si recupera il viaggio.
   sync: (v, age) => { clock.resyncDownbeat(); if (age < 1500) clock.nudge(age); engine.triggerGlitch(0.5); },
-  nudge: (v) => { clock.nudge(clampNum(v, -200, 200)); },
+  nudge: (v) => { nudge(clampNum(v, -200, 200)); },
   resa: (v) => { engine.cycleMode(clampNum(v, 0, 2) | 0); },
   grana: () => { engine.cycleCell(); },
   glitch: mayday,      // sul telefono e' il tasto MAYDAY (il nome del comando e' rimasto quello)
@@ -291,6 +310,10 @@ const REMOTE = {
     }
     fx.roll = performance.now() + HOLD_MS;
   },
+  // ── batteria ──
+  ritmo: (v) => { engine.style = clampNum(v, 0, STYLES.length - 1) | 0; },
+  moto: (v) => { fx.motion = clampNum(v, 0, 100); },
+  carica: (v) => { fx.charge = v ? performance.now() + HOLD_MS : 0; },
   testo: (v, age, cmd) => { engine.say(wrapMessage(cmd.s), 240 / clock.bpm); },
   reset: resetFx,
 };
@@ -312,7 +335,9 @@ const remote = new RemoteHost({
     // avanzate: fader, velocita' (0 se l'immagine e' ferma), specchio, pad accesi
     ms: fx.master, sc: fx.trail, di: fx.noise, co: fx.pump,
     tm: fx.rate, vel: fx.freeze ? 0 : fx.rate, sp: fx.mirror,
-    pad: (fx.strobe ? 1 : 0) + (fx.freeze ? 2 : 0) + (fx.roll ? 4 : 0),
+    pad: (fx.strobe ? 1 : 0) + (fx.freeze ? 2 : 0) + (fx.roll ? 4 : 0) + (fx.charge ? 8 : 0),
+    // batteria: movimento, stile scelto, e se il microfono l'ha sospeso perche' la cassa non c'e'
+    mo: fx.motion, rt: engine.style, au: engine.autoStyle >= 0 ? 1 : 0,
   }),
   onCommand: (cmd, age) => {
     REMOTE[cmd.c]?.(cmd.v, age, cmd);
@@ -352,7 +377,7 @@ for (const [id, name] of [
   ['hud-play', 'play'], ['hud-mode', 'mode'], ['hud-cell', 'cell'], ['hud-glitch', 'glitch'],
   ['hud-loop', 'loop'], ['hud-clean', 'clean'], ['hud-black', 'black'], ['hud-fs', 'fs'],
   ['hud-tap', 'tap'], ['hud-sync', 'sync'], ['hud-nudge-m', 'nudgeM'], ['hud-nudge-p', 'nudgeP'],
-  ['hud-mic', 'mic'], ['hud-help', 'help'], ['hud-remote', 'remote'],
+  ['hud-mic', 'mic'], ['hud-help', 'help'], ['hud-remote', 'remote'], ['hud-style', 'style'],
 ]) $(id).addEventListener('click', () => run(name));
 $('help-close').addEventListener('click', () => { $('help-modal').hidden = true; });
 $('help-modal').addEventListener('click', (e) => { if (e.target === $('help-modal')) $('help-modal').hidden = true; });
@@ -363,12 +388,15 @@ $('remote-renew').addEventListener('click', () => { remote.renew(); renderRemote
 const KEYS = {
   a: 'mode', g: 'cell', x: 'glitch', l: 'loop', s: 'clean', b: 'black', f: 'fs',
   t: 'tap', r: 'sync', '[': 'nudgeM', ']': 'nudgeP', m: 'mic', '?': 'help', q: 'remote',
-  z: 'fxReset', d: 'motion',
+  z: 'fxReset', d: 'motion', k: 'style',
 };
 
+// La carica si tiene premuta (tasto C): rullata finche' dura, colpo al rilascio.
+window.addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'c') fx.charge = 0; });
 window.addEventListener('keydown', (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (k === 'c') { fx.charge = performance.now() + HOLD_MS; return; }
   if (k === ' ') {
     e.preventDefault();
     if (!state.started) startShow(false);
@@ -419,7 +447,7 @@ renderRemote();
 remote.start();
 if (autoStart) startShow(false);
 
-window.__show = { clock, audio, atlas, engine, state, remote, jumpToScene, startShow, SCENES, TOTAL_BARS };
+window.__show = { clock, audio, follower, fx, atlas, engine, state, remote, jumpToScene, startShow, SCENES, TOTAL_BARS };
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -445,6 +473,10 @@ function frame(now) {
   state.sceneIdx = info.index;
 
   const audioFrame = audio.sample(rhythm);
+  // Col microfono acceso il clock resta agganciato alla cassa vera, e se la cassa sparisce lo
+  // stile passa a «sospeso» finche' non rientra.
+  if (audio.active && clock.playing && state.started) follower.update(clock, audioFrame.onset, audioFrame.energy, dt);
+  engine.autoStyle = audio.active && follower.suspended ? SOSPESO : -1;
   engine.textOn = !state.clean;      // senza scritte (tasto S) le frasi saltano: figura → figura
   engine.update(dt, info, rhythm, audioFrame);
 
@@ -467,8 +499,9 @@ function frame(now) {
   // Quello che cambia dalla tastiera il telefono lo deve sapere subito.
   if (++frameNo % 12 === 0) {
     const sig = `${state.started}${clock.playing}${info.index}${clock.bpm}${engine.mode}${engine.cellName}${state.loopScene}${state.clean}${state.blackout}`
-      + `${fx.master}|${fx.trail}|${fx.noise}|${fx.pump}|${fx.rate}|${fx.mirror}|${!!fx.strobe}${!!fx.freeze}${!!fx.roll}`;
-    if (sig !== lastSig) { lastSig = sig; remote.touch(); }
+      + `${fx.master}|${fx.trail}|${fx.noise}|${fx.pump}|${fx.rate}|${fx.mirror}|${!!fx.strobe}${!!fx.freeze}${!!fx.roll}`
+      + `|${fx.motion}|${engine.style}|${engine.autoStyle}|${!!fx.charge}`;
+    if (sig !== lastSig) { lastSig = sig; remote.touch(); syncHud(); }
   }
 
   if (state.started && !state.hudPinned && $('help-modal').hidden && $('remote-modal').hidden && now - state.lastActivity > 2200) {
