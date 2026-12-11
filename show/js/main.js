@@ -2,7 +2,7 @@
 // Figure e frasi le disegna engine.js con i punti luce; qui restano solo il contatore, le
 // etichette e la riga della fonte, piccole.
 
-import { SCENES, TOTAL_BARS, sceneAtBar, startBarOfScene, tryFetchLiveNOAA } from './data.js';
+import { SCENES, TOTAL_BARS, sceneAtBar, startBarOfScene, tryFetchLiveNOAA, wrapMessage } from './data.js';
 import { RhythmClock, AudioReactivity } from './clock.js';
 import { AtlasData } from './atlas-data.js';
 import { Engine } from './engine.js';
@@ -40,6 +40,31 @@ const state = {
 };
 
 if (initScene > 0) clock.seekBar(startBarOfScene(initScene));
+
+// ── Regia avanzata (dal telecomando) ───────────────────────────────────────
+// Fader, velocita', pad da tenere premuti. I fader vanno da 0 a 100 come sul telefono.
+const FX_DEFAULT = { master: 100, trail: 50, noise: 0, pump: 0, rate: 1, mirror: 0 };
+const fx = { ...FX_DEFAULT, strobe: 0, freeze: 0, roll: 0 };   // gli ultimi tre: ora (ms) fino a cui valgono, 0 = spenti
+let mirrored = false;
+let rollLen = 0;          // lunghezza del loop di battuta in corso, in battute
+let rollStart = 0;
+const HOLD_MS = 8000;     // un pad tenuto premuto si rilascia da solo se il «lascia» non arriva
+function applyFx() {
+  const now = performance.now();
+  for (const k of ['strobe', 'freeze', 'roll']) if (fx[k] && now > fx[k]) fx[k] = 0;
+  const e = engine.fx;
+  e.master = fx.master / 100;
+  e.trail = (fx.trail - 50) / 50;
+  e.noise = fx.noise / 100;
+  e.pump = fx.pump / 100;
+  e.mirror = fx.mirror;
+  e.strobe = !!fx.strobe;
+  // Allo specchio le etichette della figura finirebbero nel posto sbagliato: si tolgono.
+  if (mirrored !== fx.mirror > 0) { mirrored = fx.mirror > 0; document.body.classList.toggle('fx-mirror', mirrored); }
+}
+function resetFx() {
+  Object.assign(fx, FX_DEFAULT, { strobe: 0, freeze: 0, roll: 0 });
+}
 
 // ── Fonte ──────────────────────────────────────────────────────────────────
 // Mentre i punti compongono una frase, in basso resta una riga piccola: da dove viene il dato.
@@ -213,6 +238,7 @@ const ACTIONS = {
   clean: () => { state.clean = !state.clean; },
   black: () => { state.blackout = !state.blackout; },
   fs: toggleFullscreen,
+  fxReset: resetFx,
   tap: () => { clock.tap(); },
   sync: () => { clock.resyncDownbeat(); engine.triggerGlitch(0.5); },
   nudgeM: () => { clock.nudge(-25); },
@@ -242,6 +268,28 @@ const REMOTE = {
   loop: (v) => { state.loopScene = !!v; },
   scritte: (v) => { state.clean = !v; },
   buio: (v) => { state.blackout = !!v; },
+  // ── avanzate ──
+  master: (v) => { fx.master = clampNum(v, 0, 100); },
+  scia: (v) => { fx.trail = clampNum(v, 0, 100); },
+  disturbo: (v) => { fx.noise = clampNum(v, 0, 100); },
+  colpo: (v) => { fx.pump = clampNum(v, 0, 100); },
+  tempo: (v) => { fx.rate = v === 0.5 || v === 2 ? v : 1; },
+  specchio: (v) => { fx.mirror = clampNum(v, 0, 2) | 0; },
+  // I pad: 1 = premuto, 0 = lasciato. Chi tiene premuto a lungo lo ripete, e la scadenza si sposta.
+  strobo: (v) => { fx.strobe = v ? performance.now() + HOLD_MS : 0; },
+  fermo: (v) => { fx.freeze = v ? performance.now() + HOLD_MS : 0; },
+  // Loop di battuta: v e' la lunghezza in quarti (4 = una battuta, 2 = mezza, 1 = un quarto).
+  rullo: (v) => {
+    const len = v === 4 || v === 2 || v === 1 ? v / 4 : 0;
+    if (!len) { fx.roll = 0; return; }
+    if (!fx.roll || rollLen !== len) {
+      rollLen = len;
+      rollStart = Math.floor(clock.barFloat / len) * len;   // parte dall'inizio del tratto in cui siamo
+    }
+    fx.roll = performance.now() + HOLD_MS;
+  },
+  testo: (v, age, cmd) => { engine.say(wrapMessage(cmd.s), 240 / clock.bpm); },
+  reset: resetFx,
 };
 
 const remote = new RemoteHost({
@@ -258,9 +306,13 @@ const remote = new RemoteHost({
     loop: state.loopScene,
     scritte: !state.clean,
     buio: state.blackout,
+    // avanzate: fader, velocita' (0 se l'immagine e' ferma), specchio, pad accesi
+    ms: fx.master, sc: fx.trail, di: fx.noise, co: fx.pump,
+    tm: fx.rate, vel: fx.freeze ? 0 : fx.rate, sp: fx.mirror,
+    pad: (fx.strobe ? 1 : 0) + (fx.freeze ? 2 : 0) + (fx.roll ? 4 : 0),
   }),
   onCommand: (cmd, age) => {
-    REMOTE[cmd.c]?.(cmd.v, age);
+    REMOTE[cmd.c]?.(cmd.v, age, cmd);
     syncHud();
     remote.touch();
   },
@@ -308,6 +360,7 @@ $('remote-renew').addEventListener('click', () => { remote.renew(); renderRemote
 const KEYS = {
   a: 'mode', g: 'cell', x: 'glitch', l: 'loop', s: 'clean', b: 'black', f: 'fs',
   t: 'tap', r: 'sync', '[': 'nudgeM', ']': 'nudgeP', m: 'mic', '?': 'help', q: 'remote',
+  z: 'fxReset',
 };
 
 window.addEventListener('keydown', (e) => {
@@ -371,7 +424,16 @@ function frame(now) {
   lastNow = now;
 
   // Dietro la schermata di avvio lo show scorre lento, come anteprima.
-  const rhythm = clock.step(state.started ? dt : dt * 0.45);
+  // Dal telecomando: l'immagine ferma (pad tenuto premuto) e la velocita' dimezzata o doppia.
+  applyFx();
+  let rhythm = clock.step(!state.started ? dt * 0.45 : fx.freeze ? 0 : dt * fx.rate);
+  // Loop di battuta: arrivati in fondo al tratto si torna al suo inizio, finche' il pad e' premuto.
+  if (fx.roll && state.started && rhythm.barFloat >= rollStart + rollLen) {
+    clock.seekBar(rhythm.barFloat - rollLen);
+    rhythm = clock.step(0);
+    engine.hush = true;
+    engine.triggerGlitch(0.35);
+  }
   let info = sceneAtBar(rhythm.barFloat);
   if (state.started && state.loopScene && info.index !== state.sceneIdx) {
     clock.seekBar(lapBase() - (info.index < state.sceneIdx ? TOTAL_BARS : 0) + startBarOfScene(state.sceneIdx));
@@ -401,7 +463,8 @@ function frame(now) {
 
   // Quello che cambia dalla tastiera il telefono lo deve sapere subito.
   if (++frameNo % 12 === 0) {
-    const sig = `${state.started}${clock.playing}${info.index}${clock.bpm}${engine.mode}${engine.cellName}${state.loopScene}${state.clean}${state.blackout}`;
+    const sig = `${state.started}${clock.playing}${info.index}${clock.bpm}${engine.mode}${engine.cellName}${state.loopScene}${state.clean}${state.blackout}`
+      + `${fx.master}|${fx.trail}|${fx.noise}|${fx.pump}|${fx.rate}|${fx.mirror}|${!!fx.strobe}${!!fx.freeze}${!!fx.roll}`;
     if (sig !== lastSig) { lastSig = sig; remote.touch(); }
   }
 

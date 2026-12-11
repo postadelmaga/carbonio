@@ -14,6 +14,8 @@ import {
   startBarOfScene,
   barsOfScene,
   stagesOf,
+  wrapMessage,
+  MESSAGE_MAX,
   CARBON_BUDGET,
   ENERGY_BUDGET,
   KEELING_ANNUAL,
@@ -185,6 +187,28 @@ test('Frasi: i numeri vengono dai dataset, non sono scritti a mano', () => {
   // l'aumento non dipende dalla scelta dei due anni estremi: le medie dei decenni dicono lo stesso
   const mean = (a, b) => { let t = 0; for (let y = a; y <= b; y++) t += temps.get(y); return t / (b - a + 1); };
   assert.ok(Math.abs(mean(y1 - 9, y1) - mean(y0, y0 + 9) - (temps.get(y1) - temps.get(y0))) < 0.1);
+});
+
+test('Messaggio dal telecomando: maiuscolo, ripulito, al massimo tre righe da 16 lettere', () => {
+  assert.deepEqual(wrapMessage('buon compleanno marta!!'), ['BUON COMPLEANNO', 'MARTA!!']);
+  assert.deepEqual(wrapMessage('co2 fuori, bassi dentro'), ['CO₂ FUORI, BASSI', 'DENTRO']);
+  assert.deepEqual(wrapMessage('ciao/a tutti'), ['CIAO', 'A TUTTI'], 'la barra forza l\'a capo');
+  assert.deepEqual(wrapMessage('è già +1,5 °C'), ['È GIÀ +1,5 °C']);
+  assert.deepEqual(wrapMessage(''), []);
+  assert.deepEqual(wrapMessage(null), []);
+  assert.deepEqual(wrapMessage('   '), []);
+  // niente che non sia lettere, cifre e pochi segni: i punti luce non compongono altro
+  assert.deepEqual(wrapMessage('<img src=x> "ok" 🔥'), ['IMG SRC X OK']);
+  for (const t of ['Supercalifragilistichespiralidoso', 'questa frase è decisamente troppo lunga per stare in tre righe da sedici lettere', 'a'.repeat(500), 'x / y / z / w / k']) {
+    const lines = wrapMessage(t);
+    assert.ok(lines.length >= 1 && lines.length <= 3, `"${t.slice(0, 20)}…": al massimo tre righe`);
+    for (const l of lines) {
+      assert.ok(l.length >= 1 && l.length <= 16, `"${l}" non sta in una riga`);
+      assert.equal(l, l.toUpperCase());
+      assert.equal(l, l.trim());
+    }
+  }
+  assert.ok(MESSAGE_MAX <= 16 * 3);
 });
 
 test('Coerenza scientifica dei dataset con CO2·info', () => {

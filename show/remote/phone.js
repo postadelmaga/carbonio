@@ -2,7 +2,7 @@
 // Lo stato arriva dallo schermo ogni due secondi; fra un arrivo e l'altro la battuta la si
 // calcola qui, cosi' i quattro led battono a tempo anche sul telefono.
 
-import { SCENES, SCENE_START, TOTAL_BARS, sceneAtBar } from '../js/data.js';
+import { SCENES, SCENE_START, TOTAL_BARS, sceneAtBar, wrapMessage } from '../js/data.js';
 import { RemoteClient, apiBase, validCode } from '../js/remote.js';
 
 const $ = (id) => document.getElementById(id);
@@ -142,6 +142,126 @@ function run(roomCode) {
     send('bpm', bpm, { bpm });
   });
 
+  // ── Regia avanzata ───────────────────────────────────────────────────────
+  // I comandi di questa sezione partono uno dopo l'altro, in fila: un «lascia» non puo' arrivare
+  // allo schermo prima del suo «premi», e l'ultimo valore di un fader e' davvero l'ultimo.
+  let queue = Promise.resolve();
+  const sendInOrder = (c, v, s) => { queue = queue.then(() => client.send(c, v, s)).catch(() => {}); };
+
+  const ADV_KEY = 'show-telecomando-avanzate';
+  const openAdv = (on) => {
+    $('adv').hidden = !on;
+    $('b-adv').setAttribute('aria-expanded', String(on));
+    try { localStorage.setItem(ADV_KEY, on ? '1' : ''); } catch { /* modalita' privata */ }
+  };
+  press($('b-adv'), () => openAdv($('adv').hidden));
+  try { if (localStorage.getItem(ADV_KEY)) openAdv(true); } catch { /* pazienza */ }
+
+  // Fader: il dito sulla riga decide il valore (0..100). Allo schermo ne arrivano al massimo
+  // dieci al secondo, e sempre l'ultimo.
+  const faders = [...document.querySelectorAll('.fader')].map((el) => {
+    const f = { el, c: el.dataset.fx, key: el.dataset.k, def: Number(el.dataset.def), value: -1, drag: false, timer: null, lastTap: 0 };
+    const fill = el.querySelector('i');
+    const val = el.querySelector('.f-val');
+    f.show = (v) => {
+      v = Math.round(Math.max(0, Math.min(100, v)));
+      if (v === f.value) return;
+      f.value = v;
+      fill.style.width = `${v}%`;
+      val.textContent = String(v);
+      el.setAttribute('aria-valuenow', String(v));
+    };
+    const push = () => { f.timer = null; sendInOrder(f.c, f.value); };
+    f.set = (v) => {
+      f.show(v);
+      if (st) { st[f.key] = f.value; pending.set(f.key, { value: f.value, until: performance.now() + 1500 }); }
+      if (!f.timer) f.timer = setTimeout(push, 100);
+    };
+    const at = (e) => { const r = el.getBoundingClientRect(); return ((e.clientX - r.left - 8) / (r.width - 16)) * 100; };
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      el.setPointerCapture?.(e.pointerId);
+      keepAwake();
+      const now = performance.now();
+      if (now - f.lastTap < 320) { f.lastTap = 0; f.set(f.def); navigator.vibrate?.(12); return; }   // due tocchi: valore di partenza
+      f.lastTap = now;
+      f.drag = true;
+      el.classList.add('is-drag');
+      f.set(at(e));
+    });
+    el.addEventListener('pointermove', (e) => { if (f.drag) f.set(at(e)); });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      el.addEventListener(ev, () => { f.drag = false; el.classList.remove('is-drag'); });
+    }
+    el.addEventListener('keydown', (e) => {
+      const d = { ArrowRight: 5, ArrowUp: 5, ArrowLeft: -5, ArrowDown: -5 }[e.key];
+      if (d) { e.preventDefault(); f.set(f.value + d); }
+    });
+    f.show(f.def);
+    return f;
+  });
+
+  // Velocita' dello show rispetto al BPM, e specchio (no → sinistra/destra → a quattro).
+  const rateKeys = [...document.querySelectorAll('[data-rate]')];
+  for (const el of rateKeys) press(el, () => send('tempo', Number(el.dataset.rate), { tm: Number(el.dataset.rate), vel: Number(el.dataset.rate), bf: barNow(), t: client.serverNow() }));
+  const MIRROR = ['no', 'sinistra ↔ destra', 'a quattro'];
+  press($('b-mirror'), () => { if (!st) return; const sp = (((st.sp | 0) + 1) % 3); send('specchio', sp, { sp }); });
+
+  // Pad: valgono finche' il dito resta giu'. Chi tiene premuto a lungo lo ripete ogni tre secondi,
+  // perche' lo schermo rilascia da solo un pad di cui non sente piu' parlare.
+  const pads = [...document.querySelectorAll('[data-hold]')].map((el) => {
+    const p = { el, bit: Number(el.dataset.bit), held: false, timer: null };
+    const c = el.dataset.hold;
+    const v = Number(el.dataset.v);
+    const down = (e) => {
+      if (e.button || p.held) return;
+      e.preventDefault();
+      el.setPointerCapture?.(e.pointerId);
+      p.held = true;
+      el.classList.add('is-on');
+      navigator.vibrate?.(8);
+      keepAwake();
+      sendInOrder(c, v);
+      p.timer = setInterval(() => sendInOrder(c, v), 3000);
+    };
+    const up = () => {
+      if (!p.held) return;
+      p.held = false;
+      clearInterval(p.timer);
+      el.classList.remove('is-on');
+      sendInOrder(c, 0);
+    };
+    el.addEventListener('pointerdown', down);
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, up);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());   // il tocco lungo non apre menu
+    document.addEventListener('visibilitychange', () => { if (document.hidden) up(); });
+    return p;
+  });
+
+  // Messaggio: sotto il campo si vede come andra' a capo sullo schermo.
+  const preview = () => {
+    const lines = wrapMessage($('msg-text').value);
+    $('msg-preview').classList.remove('is-sent');
+    $('msg-preview').textContent = lines.join('\n');
+    return lines;
+  };
+  $('msg-text').addEventListener('input', preview);
+  $('msg-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const lines = preview();
+    if (!lines.length) return;
+    sendInOrder('testo', 0, lines.join('/'));
+    $('msg-preview').classList.add('is-sent');
+    navigator.vibrate?.(12);
+    $('msg-text').select();
+  });
+
+  press($('b-reset'), () => {
+    for (const f of faders) { clearTimeout(f.timer); f.timer = null; f.show(f.def); }
+    send('reset', 0, { ms: 100, sc: 50, di: 0, co: 0, tm: 1, vel: 1, sp: 0, pad: 0 });
+  });
+
   // ── Schermo acceso finche' la pagina e' aperta ───────────────────────────
   let wakeLock = null;
   async function keepAwake() {
@@ -159,7 +279,8 @@ function run(roomCode) {
   function barNow() {
     if (!st) return 0;
     let bf = st.bf;
-    if (st.on && st.play) bf += Math.max(0, client.serverNow() - st.t) / 1000 * (st.bpm / 240);
+    // (vel: la velocita' scelta nelle avanzate, 0 se l'immagine e' ferma; un vecchio schermo non la manda)
+    if (st.on && st.play) bf += Math.max(0, client.serverNow() - st.t) / 1000 * (st.bpm / 240) * (st.vel ?? 1);
     if (st.loop) {
       const start = SCENE_START[st.i];
       const len = SCENE_START[st.i + 1] - start;
@@ -183,6 +304,13 @@ function run(roomCode) {
     set($('b-loop'), !!st.loop);
     set($('b-text'), !!st.scritte);
     set($('b-black'), !!st.buio);
+    // avanzate
+    for (const f of faders) if (!f.drag && !f.timer) f.show(st[f.key] ?? f.def);
+    rateKeys.forEach((el) => set(el, Number(el.dataset.rate) === (st.tm ?? 1)));
+    set($('b-mirror'), !!st.sp);
+    text($('mirror-name'), MIRROR[st.sp | 0] || MIRROR[0]);
+    // un pad acceso sullo schermo ma non sotto questo dito (un altro telefono, o un «lascia» perso)
+    for (const p of pads) if (!p.held) set(p.el, p.el.dataset.hold !== 'rullo' && !!((st.pad | 0) & p.bit));
   }
 
   // Quello che si muove a tempo.

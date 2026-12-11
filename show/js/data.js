@@ -185,6 +185,34 @@ export const ALERTS = [
   ['MAYDAY'], ['S.O.S.'], ['NESSUN', 'SEGNALE'], ['CI SENTITE?'], ['MAYDAY', 'MAYDAY'], ['RESTATE', 'IN PISTA'],
 ];
 
+// Un messaggio scritto a mano dal telecomando diventa righe che i punti sanno comporre:
+// maiuscolo, solo lettere, cifre e pochi segni, al massimo tre righe da 16 lettere.
+// Va a capo fra le parole; «/» o un a capo lo forzano. Quello che non ci sta si perde.
+export const MESSAGE_MAX = 48;
+export function wrapMessage(text, width = 16, rows = 3) {
+  const clean = String(text ?? '')
+    .slice(0, 200)
+    .toLocaleUpperCase('it')
+    .replace(/CO2/g, 'CO₂')
+    .replace(/[^\p{L}\p{N}₂ .,!?'’+\-:%°&/\n]/gu, ' ');
+  const lines = [];
+  for (const part of clean.split(/[/\n]/)) {
+    let line = '';
+    for (let word of part.split(/\s+/).filter(Boolean)) {
+      while (word.length > width) {           // una parola piu' lunga della riga si spezza
+        if (line) { lines.push(line); line = ''; }
+        lines.push(word.slice(0, width));
+        word = word.slice(width);
+      }
+      if (!word) continue;
+      if (line && line.length + 1 + word.length > width) { lines.push(line); line = word; }
+      else line = line ? `${line} ${word}` : word;
+    }
+    if (line) lines.push(line);
+  }
+  return lines.slice(0, rows);
+}
+
 export const SCENES = [
   {
     id: 'ice',

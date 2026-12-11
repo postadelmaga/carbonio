@@ -224,8 +224,11 @@ export class RemoteClient extends Link {
   }
 
   // r e' la stima del viaggio di sola andata: lo schermo la aggiunge all'eta' del comando.
-  async send(c, v = 0) {
-    const r = await this.call('comando', { body: { c, v, r: Math.round(this.rtt / 2) } });
+  // s e' il testo del messaggio, solo per il comando «testo».
+  async send(c, v = 0, s = undefined) {
+    const body = { c, v, r: Math.round(this.rtt / 2) };
+    if (s !== undefined) body.s = s;
+    const r = await this.call('comando', { body });
     if (r.status === 200) this._setStatus(r.data.schermo ? 'ok' : 'muto');
     else if (r.status === 404) this._setStatus('codice');
     else if (r.status === 0) this._setStatus('rete');

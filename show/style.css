@@ -67,6 +67,8 @@ body.cursor-hidden { cursor: none; }
 .overlay { z-index: 12; }
 .labels { z-index: 11; }
 body.clean .overlay, body.clean .labels { opacity: 0; }
+/* Con lo specchio del telecomando le etichette e il contatore non corrispondono piu' alla figura. */
+body.fx-mirror .labels, body.fx-mirror .readout { opacity: 0; }
 
 /* Fonte: una riga piccola in basso a sinistra, solo mentre i punti compongono una frase. */
 .caption {

@@ -170,6 +170,12 @@ export class Engine {
     this._alertN = 0;
     this._landed = 0;
     this.roll = -1;               // 0..1 a che punto sono i titoli di coda (−1: non ci sono)
+    // Gli effetti della regia avanzata (telecomando): li scrive main.js, qui si leggono soltanto.
+    //   master 0..1 luce di tutto · trail −1..1 meno o piu' scia · noise 0..1 disturbo fisso
+    //   pump 0..1 la luce pompa sulla cassa · mirror 0/1/2 · strobe: taglia al nero a ottavi
+    this.fx = { master: 1, trail: 0, noise: 0, pump: 0, mirror: 0, strobe: false };
+    this._master = 1;
+    this.hush = false;            // il prossimo salto all'indietro e' un loop di battuta, non un cambio scena
     this._sceneIdx = -1;
     this._lastBar = 0;
     this._stageKey = '';
@@ -233,6 +239,7 @@ export class Engine {
       uCell: { value: 11 }, uGlyphCount: { value: ASCII_RAMP.length },
       uMode: { value: 0 }, uTime: { value: 0 }, uPulse: { value: 0 }, uGlitch: { value: 0 }, uFade: { value: 0 },
       uLoss: { value: 0 }, uRoll: { value: 0 }, uBars: { value: 0 },
+      uMirror: { value: 0 }, uPump: { value: 0 }, uGate: { value: 1 },
       uText: { value: 0 }, uTextCell: { value: 11 },
     });
   }
@@ -345,11 +352,13 @@ export class Engine {
     let stageKey = `${planKey}:${si}`;
     // Il messaggio lampo prende il posto della tappa finche' dura.
     if (this._alert) {
-      if (this.time < this._alert.until && this.textOn) { stage = this._alert.stage; stageKey = this._alert.key; }
+      if (this.time < this._alert.until && (this.textOn || this._alert.force)) { stage = this._alert.stage; stageKey = this._alert.key; }
       else this._alert = null;
     }
     const fl = this._flight;
-    if (stageKey !== this._stageKey || bar < this._lastBar - 0.5) {
+    const jumped = bar < this._lastBar - 0.5 && !this.hush;
+    this.hush = false;
+    if (stageKey !== this._stageKey || jumped) {
       // Si parte da quello che c'e' sullo schermo adesso, qualunque cosa sia.
       this.snap.pos.set(this.shown.pos);
       this.snap.col.set(this.shown.col);
@@ -570,6 +579,20 @@ export class Engine {
     }
   }
 
+  // Un messaggio scritto dal telecomando: lo compongono i punti, bianco, e resta due battute
+  // e mezza. Si vede anche con le scritte spente: chi lo manda lo vuole sullo schermo.
+  say(lines, barSeconds = 1.5) {
+    if (!lines.length) return;
+    this.triggerGlitch(0.7);
+    this.triggerLoss(0.45);
+    this._alert = {
+      key: `alert:${this._alertN++}`,
+      until: this.time + barSeconds * 2.5,
+      force: true,
+      stage: { kind: 'text', start: 0, dur: 2.5, enter: 'cut', fly: 0.2, text: { lines, red: [], source: '' } },
+    };
+  }
+
   // Sotto i 45 fotogrammi per due secondi di fila: un gradino di risoluzione in meno.
   _adapt(dt) {
     if (!this.adaptive || document.hidden) { this._slow = 0; return; }
@@ -703,6 +726,10 @@ export class Engine {
     const next = this.rtTrail[1 - this._trailIdx];
     this.trailMat.uniforms.uCurrent.value = this.rtScene.texture;
     this.trailMat.uniforms.uPrev.value = prev.texture;
+    // Il fader della scia: verso −1 la toglie, verso +1 la allunga fino a far restare tutto.
+    const fx = this.fx;
+    if (fx.trail < 0) trail *= 1 + fx.trail;
+    else if (fx.trail > 0) trail += (0.975 - trail) * fx.trail;
     // La scia e' definita a 60 fps: a frequenze diverse il decadimento si adatta.
     this.trailMat.uniforms.uDecay.value = Math.pow(trail, dt * 60);
     this._pass(this.trailMat, next);
@@ -736,8 +763,15 @@ export class Engine {
     u.uGlowB.value = b0.texture;
     u.uTime.value = this.time;
     u.uPulse.value = rhythm.beatPulse;
-    u.uGlitch.value = this._glitch;
-    u.uLoss.value = this._loss;
+    // Il disturbo fisso tiene strappi e neve a un livello di fondo, senza far rullare il quadro.
+    u.uGlitch.value = Math.max(this._glitch, fx.noise * 0.7);
+    u.uLoss.value = Math.max(this._loss, fx.noise * 0.45);
+    this._master += (fx.master - this._master) * (1 - Math.exp(-dt * 14));
+    u.uFade.value = 1 - this._master;
+    u.uMirror.value = fx.mirror;
+    u.uPump.value = fx.pump;
+    // Strobo: aperto sulla prima meta' di ogni ottavo, chiuso sulla seconda.
+    u.uGate.value = fx.strobe && (rhythm.beatFloat * 2) % 1 >= 0.5 ? 0 : 1;
     // Il quadro scivola di un terzo e torna a posto mentre il segnale si riaggancia.
     u.uRoll.value = this._loss * this._loss * 0.34;
     u.uBars.value = this._bars;

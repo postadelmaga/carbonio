@@ -133,14 +133,21 @@ def assenza(codice):
 # schermo subito, senza che nessuno debba chiedere di continuo.
 TELE_CODICE   = re.compile(r'/api/show/([a-z0-9]{8,16})/(stato|comandi|comando)')
 TELE_COMANDI  = {'avvia', 'play', 'scena', 'passo', 'bpm', 'sync', 'nudge', 'resa',
-                 'grana', 'glitch', 'loop', 'scritte', 'buio'}   # lista chiusa
+                 'grana', 'glitch', 'loop', 'scritte', 'buio',
+                 # regia avanzata: fader, velocita', pad tenuti premuti, messaggio
+                 'master', 'scia', 'disturbo', 'colpo', 'tempo', 'specchio',
+                 'strobo', 'fermo', 'rullo', 'testo', 'reset'}   # lista chiusa
+# Il messaggio scritto dal telefono ('testo') e' l'unico comando che porta una
+# stringa: corta, e fatta solo di lettere, cifre, spazi e pochi segni. Lo schermo
+# la ripulisce di nuovo e la compone con i punti luce: non finisce mai in HTML.
+TELE_TESTO    = re.compile(r"[\w₂ .,!?'’+\-:%°&/\n]{1,60}")
 TELE_ATTESA   = 25              # secondi di una richiesta lunga
 TELE_VITA     = 2 * 3600        # una stanza senza schermo da tanto si butta
 TELE_STANZE   = 200             # tetto alle stanze aperte insieme
 TELE_PER_IP   = 4               # e a quelle aperte dallo stesso indirizzo
 TELE_CODA     = 64              # comandi tenuti per chi si ricollega
 TELE_IN_ATTESA = 8              # richieste lunghe insieme sulla stessa stanza
-TELE_RAFFICA  = (40, 3.0)       # al massimo 40 comandi in 3 secondi
+TELE_RAFFICA  = (60, 3.0)       # al massimo 60 comandi in 3 secondi (un fader che scorre ne manda 10 al secondo)
 TELE_STATO    = 700             # byte dello stato, una volta scritto in JSON
 
 stanze_lock = threading.Lock()
@@ -513,6 +520,11 @@ class Gestore(http.server.BaseHTTPRequestHandler):
                         and x == x and abs(x) <= 5000 for x in (v, r))
             if c not in TELE_COMANDI or not buoni:
                 return self.rispondi(400, {'errore': 'comando sconosciuto'})
+            testo = None
+            if c == 'testo':
+                testo = dati.get('s')
+                if not isinstance(testo, str) or not TELE_TESTO.fullmatch(testo):
+                    return self.rispondi(400, {'errore': 'testo non valido'})
             ora = time.time()
             with st.cond:
                 st.telefono = ora
@@ -521,7 +533,10 @@ class Gestore(http.server.BaseHTTPRequestHandler):
                     st.recenti.append(ora)
                     st.n += 1
                     # t e' l'ora di arrivo: lo schermo ci misura il ritardo del viaggio
-                    st.comandi.append({'n': st.n, 'c': c, 'v': v, 'r': r, 't': millis()})
+                    comando = {'n': st.n, 'c': c, 'v': v, 'r': r, 't': millis()}
+                    if testo is not None:
+                        comando['s'] = testo
+                    st.comandi.append(comando)
                     st.cond.notify_all()
                 fuori = {'ok': True, 'n': st.n, 'ora': millis(), 'schermo': ora - st.schermo < 12}
             if pieno:

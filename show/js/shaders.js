@@ -92,6 +92,9 @@ export const FINAL_FRAG = /* glsl */ `
   uniform float uLoss;        // 0..1 segnale perso: neve, buchi
   uniform float uRoll;        // di quanto il quadro e' scivolato in verticale (0..1)
   uniform float uBars;        // 0..1 bande nere del formato cinema
+  uniform float uMirror;      // 0 niente · 1 specchio sinistra/destra · 2 specchio a quattro
+  uniform float uPump;        // 0..1 quanto la luce pompa sulla cassa
+  uniform float uGate;        // 1 aperto · 0 chiuso: lo strobo taglia al nero, non lampeggia di bianco
   uniform float uFade;        // 0..1 dissolvenza al nero
   uniform float uText;        // 0..1 quanto e' in scena una frase: accende l'ASCII delle lettere
   uniform float uTextCell;    // lato dei caratteri delle frasi, in pixel
@@ -162,6 +165,10 @@ export const FINAL_FRAG = /* glsl */ `
 
   void main() {
     vec2 uv = vUv;
+    // Specchio (dal telecomando): la meta' sinistra si ripete a destra, e in quello a quattro
+    // anche la meta' alta in basso.
+    if (uMirror > 0.5) uv.x = 0.5 - abs(uv.x - 0.5);
+    if (uMirror > 1.5) uv.y = 0.5 + abs(uv.y - 0.5);
     float amt = max(uGlitch, uLoss);
     float tq = floor(uTime * 18.0);
 
@@ -225,6 +232,9 @@ export const FINAL_FRAG = /* glsl */ `
     col *= 1.0 - dot(vc, vc) * 0.55;
     col *= 0.97 + 0.03 * hash(vec2(floor(uTime * 24.0), 1.7));
     col *= 1.0 + (hash(gl_FragCoord.xy + fract(uTime) * 91.7) - 0.5) * 0.26;
+
+    // Dal telecomando: la luce che pompa sulla cassa (cala fra un colpo e l'altro) e lo strobo.
+    col *= mix(1.0, 0.25 + 1.0 * uPulse, uPump) * uGate;
 
     // Formato cinema: sulle frasi due bande nere chiudono il quadro a 2,39:1.
     float visible = mix(1.0, min(1.0, (uResolution.x / uResolution.y) / 2.39), uBars);

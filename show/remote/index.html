@@ -80,6 +80,46 @@
     <button class="k danger" type="button" id="b-black">Buio</button>
   </section>
 
+  <!-- Regia avanzata: chiusa finche' non serve, cosi' il telecomando semplice resta semplice -->
+  <button id="b-adv" class="k wide adv-toggle" type="button" aria-expanded="false" aria-controls="adv">Avanzate<small>fader · velocità · pad · messaggio</small></button>
+  <div id="adv" hidden>
+    <h2>Fader <small>due tocchi: torna al valore di partenza</small></h2>
+    <section class="faders">
+      <div class="fader" data-fx="master" data-k="ms" data-def="100" role="slider" aria-label="Master: luce di tutto" tabindex="0"><i></i><span class="f-name">Master</span><span class="f-val">100</span></div>
+      <div class="fader" data-fx="scia" data-k="sc" data-def="50" role="slider" aria-label="Scia" tabindex="0"><i></i><span class="f-name">Scia</span><span class="f-val">50</span></div>
+      <div class="fader" data-fx="colpo" data-k="co" data-def="0" role="slider" aria-label="Colpo: la luce pompa sulla cassa" tabindex="0"><i></i><span class="f-name">Colpo<small>pompa sulla cassa</small></span><span class="f-val">0</span></div>
+      <div class="fader" data-fx="disturbo" data-k="di" data-def="0" role="slider" aria-label="Disturbo: interferenza fissa" tabindex="0"><i></i><span class="f-name">Disturbo<small>interferenza fissa</small></span><span class="f-val">0</span></div>
+    </section>
+
+    <h2>Velocità</h2>
+    <section class="row c3" id="rates">
+      <button class="k" type="button" data-rate="0.5">÷2<small>mezzo tempo</small></button>
+      <button class="k" type="button" data-rate="1">×1</button>
+      <button class="k" type="button" data-rate="2">×2<small>doppio tempo</small></button>
+    </section>
+
+    <h2>Pad <small>valgono finché tieni premuto</small></h2>
+    <section class="row c3">
+      <button class="k pad" type="button" data-hold="rullo" data-v="4" data-bit="4">Loop 1<small>una battuta</small></button>
+      <button class="k pad" type="button" data-hold="rullo" data-v="2" data-bit="4">Loop ½<small>due quarti</small></button>
+      <button class="k pad" type="button" data-hold="rullo" data-v="1" data-bit="4">Loop ¼<small>un quarto</small></button>
+    </section>
+    <section class="row c3">
+      <button class="k pad" type="button" data-hold="fermo" data-v="1" data-bit="2">Fermo<small>immagine</small></button>
+      <button class="k pad danger" type="button" data-hold="strobo" data-v="1" data-bit="1">Strobo<small>a ottavi, al nero</small></button>
+      <button class="k" type="button" id="b-mirror">Specchio<small id="mirror-name">no</small></button>
+    </section>
+
+    <h2>Messaggio <small>lo compongono i punti luce, al centro</small></h2>
+    <form id="msg-form" class="msg">
+      <input id="msg-text" type="text" maxlength="48" enterkeyhint="send" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="BUON COMPLEANNO…" aria-label="Messaggio da proiettare">
+      <button class="k" type="submit">Manda</button>
+    </form>
+    <p id="msg-preview" class="msg-preview" aria-live="polite"></p>
+
+    <button id="b-reset" class="k wide small" type="button">Azzera gli effetti<small>fader, velocità, specchio, pad</small></button>
+  </div>
+
   <p class="foot">Lo schermo intero si accende solo dal computer (tasto <kbd>F</kbd>): i browser non lo lasciano fare da lontano.</p>
 </main>
 
