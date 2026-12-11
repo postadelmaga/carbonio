@@ -1,7 +1,8 @@
-// Regia dello show: clock a 160 BPM, cambio scena, le poche scritte a tempo, comandi live.
-// La figura la disegnano engine.js e scenes.js; qui si decide solo quando parla una didascalia.
+// Regia dello show: clock a 160 BPM, cambio scena, comandi live, telecomando.
+// Figure e frasi le disegna engine.js con i punti luce; qui restano solo il contatore, le
+// etichette e la riga della fonte, piccole.
 
-import { SCENES, TOTAL_BARS, sceneAtBar, startBarOfScene, captionAt, tryFetchLiveNOAA } from './data.js';
+import { SCENES, TOTAL_BARS, sceneAtBar, startBarOfScene, tryFetchLiveNOAA } from './data.js';
 import { RhythmClock, AudioReactivity } from './clock.js';
 import { AtlasData } from './atlas-data.js';
 import { Engine } from './engine.js';
@@ -23,6 +24,7 @@ const engine = new Engine($('stage'), { float8: params.get('float') === '0' });
 engine.scenes = buildScenes(atlas);
 // ?adapt=0 blocca la risoluzione (prove e riprese video).
 if (params.get('adapt') === '0') engine.adaptive = false;
+engine.prepareTexts();
 
 const modeParam = MODE_PARAM[(params.get('mode') || '').toLowerCase()];
 if (modeParam) engine.cycleMode(modeParam);
@@ -34,53 +36,22 @@ const state = {
   blackout: false,
   hudPinned: false,
   sceneIdx: initScene,
-  captionKey: '',
   lastActivity: performance.now(),
 };
 
 if (initScene > 0) clock.seekBar(startBarOfScene(initScene));
 
-// ── Didascalie ─────────────────────────────────────────────────────────────
-// Entrano decifrandosi per un terzo di secondo, restano qualche battuta, svaniscono.
-const SCRAMBLE = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=';
-const decode = { el: null, text: '', startedAt: 0, dur: 340 };
-
-function showText(el, text) {
-  decode.el = el;
-  decode.text = text;
-  decode.startedAt = performance.now();
-}
-
-function stepDecode(now) {
-  const { el, text, startedAt, dur } = decode;
-  if (!el) return;
-  const k = Math.min(1, (now - startedAt) / dur);
-  if (k >= 1) { el.textContent = text; decode.el = null; return; }
-  const locked = Math.floor(k * text.length);
-  let out = text.slice(0, locked);
-  for (let i = locked; i < text.length; i++) {
-    out += text[i] === ' ' ? ' ' : SCRAMBLE[(i * 7 + Math.floor(now / 28)) % SCRAMBLE.length];
-  }
-  el.textContent = out;
-}
-
-function updateCaption(info) {
-  const cap = captionAt(info.scene, info.localBar);
-  const key = cap ? `${info.index}:${cap.idx}` : '';
-  if (key === state.captionKey) return;
-  state.captionKey = key;
-  const isTitle = !!cap?.title;
-  $('caption').classList.toggle('is-on', !!cap && !isTitle);
-  $('title').classList.toggle('is-on', isTitle);
-  if (!cap) return;
-  const src = cap.source || info.scene.source;
-  if (isTitle) {
-    showText($('title-text'), cap.text);
-    $('title-src').textContent = src;
-  } else {
-    showText($('cap-text'), cap.text);
-    $('cap-src').textContent = src;
-  }
+// ── Fonte ──────────────────────────────────────────────────────────────────
+// Mentre i punti compongono una frase, in basso resta una riga piccola: da dove viene il dato.
+let sourceKey = '';
+function updateSource(info) {
+  const on = engine.textAlpha > 0.5;
+  const text = engine.currentSource || info.scene.source;
+  const key = on ? text : '';
+  if (key === sourceKey) return;
+  sourceKey = key;
+  $('caption').classList.toggle('is-on', on);
+  if (on) $('cap-src').textContent = text;
 }
 
 // ── Etichette ancorate alla figura (nodi riusati, niente innerHTML a ogni fotogramma) ──
@@ -125,6 +96,12 @@ function jumpToScene(idx) {
 }
 
 function startShow(withFullscreen = false) {
+  // Dietro la schermata d'avvio lo show gira gia': al via si riparte dall'inizio della scena,
+  // e dal buio: la prima cosa che il pubblico vede e' la frase che si compone.
+  if (!state.started) {
+    clock.seekBar(startBarOfScene(sceneAtBar(clock.barFloat).index));
+    engine.blank();
+  }
   state.started = true;
   $('splash').classList.add('is-hidden');
   document.body.classList.remove('waiting');
@@ -312,7 +289,7 @@ atlas
       : `Pronto · ${atlas.t2m.length} mappe dell’aria, ${atlas.sst.length} del mare`;
   });
 
-// Aggiorna il valore di Mauna Loa se la rete risponde; le didascalie lo leggono a ogni cambio.
+// Aggiorna il valore di Mauna Loa se la rete risponde; le frasi lo leggono a ogni cambio.
 tryFetchLiveNOAA();
 
 // ── Ciclo ──────────────────────────────────────────────────────────────────
@@ -339,16 +316,13 @@ function frame(now) {
     clock.seekBar(startBarOfScene(state.sceneIdx));
     info = sceneAtBar(clock.barFloat);
   }
-  if (info.index !== state.sceneIdx) {
-    state.sceneIdx = info.index;
-    state.captionKey = '';
-  }
+  state.sceneIdx = info.index;
 
   const audioFrame = audio.sample(rhythm);
+  engine.textOn = !state.clean;      // senza scritte (tasto S) le frasi saltano: figura → figura
   engine.update(dt, info, rhythm, audioFrame);
 
-  updateCaption(info);
-  stepDecode(now);
+  updateSource(info);
   renderLabels(engine.labels);
   if (engine.readout !== lastReadout) {
     lastReadout = engine.readout;

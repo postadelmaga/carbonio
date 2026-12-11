@@ -1,4 +1,4 @@
-/* Lo show e' luce su nero. Le scritte sono ospiti: una riga ogni tanto, un contatore, etichette minime. */
+/* Lo show e' luce su nero. Le frasi le compongono i punti luce; qui restano la fonte, un contatore, etichette minime. */
 
 @font-face {
   font-family: "Archivo";
@@ -68,56 +68,24 @@ body.cursor-hidden { cursor: none; }
 .labels { z-index: 11; }
 body.clean .overlay, body.clean .labels { opacity: 0; }
 
-/* Didascalia: una riga in basso a sinistra, compare per qualche battuta e se ne va. */
+/* Fonte: una riga piccola in basso a sinistra, solo mentre i punti compongono una frase. */
 .caption {
   position: absolute;
   left: var(--pad-x);
   bottom: var(--pad-y);
   max-width: 64vw;
   opacity: 0;
-  transform: translateY(0.5vh);
-  transition: opacity 0.45s ease, transform 0.45s ease;
+  transition: opacity 0.45s ease;
 }
-.caption.is-on { opacity: 1; transform: none; }
-
-.cap-text {
-  margin: 0;
-  font-size: clamp(1.05rem, 2.05vw, 2.9rem);
-  font-weight: 560;
-  line-height: 1.15;
-  letter-spacing: -0.005em;
-  color: var(--ink);
-  text-shadow: 0 0 1.2em rgba(0, 0, 0, 0.9), 0 0 0.3em rgba(0, 0, 0, 0.9);
-}
+.caption.is-on { opacity: 1; }
 
 .src {
-  margin: 0.7em 0 0;
+  margin: 0;
   font-family: var(--mono);
   font-size: clamp(0.56rem, 0.7vw, 0.95rem);
   font-weight: 400;
   letter-spacing: 0.06em;
   color: var(--ink-3);
-}
-
-/* Titolo: solo in apertura del loop, al centro. */
-.title {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  text-align: center;
-  opacity: 0;
-  transition: opacity 0.5s ease;
-}
-.title.is-on { opacity: 1; }
-.title h1 {
-  margin: 0;
-  font-size: clamp(1.2rem, 2.5vw, 3.4rem);
-  font-weight: 500;
-  letter-spacing: 0.32em;
-  text-indent: 0.32em;
-  text-transform: uppercase;
 }
 
 /* Contatore: il dato che scorre, in basso a destra. */
@@ -325,10 +293,9 @@ kbd {
 .help-list dt, .help-list dd { margin: 0; }
 .help-list dd { color: var(--ink-2); }
 
-/* Schermi stretti (telefono in verticale): la didascalia va a capo sopra il contatore. */
+/* Schermi stretti (telefono in verticale): la fonte va a capo sopra il contatore. */
 @media (max-width: 760px) {
   .caption { max-width: none; right: var(--pad-x); bottom: calc(var(--pad-y) + 2.2rem); }
-  .cap-text { font-size: 1.05rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

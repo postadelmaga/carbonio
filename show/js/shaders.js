@@ -90,6 +90,8 @@ export const FINAL_FRAG = /* glsl */ `
   uniform float uPulse;
   uniform float uGlitch;
   uniform float uFade;        // 0..1 dissolvenza al nero
+  uniform float uText;        // 0..1 quanto e' in scena una frase: accende l'ASCII delle lettere
+  uniform float uTextCell;    // lato dei caratteri delle frasi, in pixel
   varying vec2 vUv;
 
   float hash(vec2 p) {
@@ -100,6 +102,48 @@ export const FINAL_FRAG = /* glsl */ `
     return texture2D(uBase, uv).rgb
       + texture2D(uGlowA, uv).rgb * 0.75
       + texture2D(uGlowB, uv).rgb * (0.85 + 0.25 * uPulse);
+  }
+
+  // Parete LED (ascii = 0) o ASCII (ascii = 1) con celle di lato cellPx.
+  vec3 cells(vec2 uv, float cellPx, float ascii) {
+    vec2 frag = uv * uResolution;
+    vec2 cell = floor(frag / cellPx);
+    vec2 cuv = fract(frag / cellPx);
+    vec2 suv = (cell + 0.5) * cellPx / uResolution;
+    vec3 src = lit(suv);
+    float lum = clamp(max(src.r, max(src.g, src.b)), 0.0, 1.5);
+    vec3 glow = texture2D(uGlowB, uv).rgb * 0.35;
+    if (ascii < 0.5) {
+      // Parete LED: un disco per cella, raggio dalla luminosita'.
+      float radius = 0.12 + 0.34 * sqrt(min(lum, 1.0));
+      float d = length(cuv - 0.5);
+      float m = smoothstep(radius, radius - 0.1, d) * smoothstep(0.02, 0.10, lum);
+      return src * 1.25 * m + glow;
+    }
+    // ASCII: il glifo cresce di densita' con la luminosita'.
+    float g = floor(clamp(sqrt(min(lum, 1.0)) * uGlyphCount, 0.0, uGlyphCount - 1.0));
+    float m = lum > 0.03 ? texture2D(uGlyphs, vec2((g + cuv.x) / uGlyphCount, cuv.y)).r : 0.0;
+    return src / max(lum, 0.25) * (0.35 + 0.9 * min(lum, 1.0)) * m + glow;
+  }
+
+  // Le lettere delle frasi: ASCII letto dall'immagine nitida (senza alone), cosi' il bordo
+  // di ogni lettera resta netto; l'alone si aggiunge dopo, leggero, come luce attorno.
+  vec3 letters(vec2 uv, float cellPx) {
+    vec2 frag = uv * uResolution;
+    vec2 cell = floor(frag / cellPx);
+    vec2 cuv = fract(frag / cellPx);
+    vec2 o = 0.25 * cellPx / uResolution;
+    vec2 suv = (cell + 0.5) * cellPx / uResolution;
+    vec3 src = (texture2D(uBase, suv + vec2(o.x, o.y)).rgb + texture2D(uBase, suv + vec2(-o.x, o.y)).rgb
+              + texture2D(uBase, suv + vec2(o.x, -o.y)).rgb + texture2D(uBase, suv - vec2(o.x, o.y)).rgb) * 0.25;
+    float lum = clamp(max(src.r, max(src.g, src.b)), 0.0, 1.5);
+    // Ogni tanto una cella cambia carattere: la frase resta ferma ma non sta mai zitta.
+    float flick = hash(cell + floor(uTime * 9.0) * 17.0);
+    float g = floor(clamp(sqrt(min(lum, 1.0)) * uGlyphCount + (flick > 0.7 ? (flick - 0.85) * 14.0 : 0.0), 1.0, uGlyphCount - 1.0));
+    float m = lum > 0.04 ? texture2D(uGlyphs, vec2((g + cuv.x) / uGlyphCount, cuv.y)).r : 0.0;
+    vec3 glow = texture2D(uGlowA, uv).rgb * 0.2 + texture2D(uGlowB, uv).rgb * (0.28 + 0.2 * uPulse);
+    // Luce vera, non normalizzata: una lettera piena brilla, una nube di punti in volo resta tenue.
+    return src * 1.25 * m + glow;
   }
 
   void main() {
@@ -114,34 +158,21 @@ export const FINAL_FRAG = /* glsl */ `
       split = uGlitch * 0.004;
     }
 
-    vec3 col;
-    if (uMode < 0.5) {
-      col = lit(uv);
-      if (split > 0.0) {
-        col.r = lit(uv + vec2(split, 0.0)).r;
-        col.b = lit(uv - vec2(split, 0.0)).b;
-      }
-    } else {
-      vec2 frag = uv * uResolution;
-      vec2 cell = floor(frag / uCell);
-      vec2 cuv = fract(frag / uCell);
-      vec2 suv = (cell + 0.5) * uCell / uResolution;
-      vec3 src = lit(suv);
-      float lum = clamp(max(src.r, max(src.g, src.b)), 0.0, 1.5);
-      vec3 glow = texture2D(uGlowB, uv).rgb * 0.35;
-      if (uMode < 1.5) {
-        // Parete LED: un disco per cella, raggio dalla luminosita'.
-        float radius = 0.12 + 0.34 * sqrt(min(lum, 1.0));
-        float d = length(cuv - 0.5);
-        float m = smoothstep(radius, radius - 0.1, d) * smoothstep(0.02, 0.10, lum);
-        col = src * 1.25 * m + glow;
+    // La resa scelta dalla regia...
+    vec3 col = vec3(0.0);
+    if (uText < 0.999) {
+      if (uMode < 0.5) {
+        col = lit(uv);
+        if (split > 0.0) {
+          col.r = lit(uv + vec2(split, 0.0)).r;
+          col.b = lit(uv - vec2(split, 0.0)).b;
+        }
       } else {
-        // ASCII: il glifo cresce di densita' con la luminosita'.
-        float g = floor(clamp(sqrt(min(lum, 1.0)) * uGlyphCount, 0.0, uGlyphCount - 1.0));
-        float m = lum > 0.03 ? texture2D(uGlyphs, vec2((g + cuv.x) / uGlyphCount, cuv.y)).r : 0.0;
-        col = src / max(lum, 0.25) * (0.35 + 0.9 * min(lum, 1.0)) * m + glow;
+        col = cells(uv, uCell, uMode < 1.5 ? 0.0 : 1.0);
       }
     }
+    // ...e sopra, quando in scena c'e' una frase, l'ASCII delle lettere.
+    if (uText > 0.001) col = mix(col, letters(uv, uTextCell), uText);
 
     // Curva che conserva la tinta: si comprime il canale piu' forte e gli altri lo seguono,
     // cosi' il rosso resta rosso anche dove mille punti si sommano. Solo i nuclei davvero

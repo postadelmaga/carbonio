@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Il carbonio che resta · show</title>
-<meta name="description" content="Otto scene di luce sui dati reali del clima (NOAA, Global Carbon Budget 2025, Copernicus), in loop a 160 BPM: 40 mila punti luce che cambiano figura a tempo di musica.">
+<meta name="description" content="Otto scene di luce sui dati reali del clima (NOAA, Global Carbon Budget 2025, Copernicus), in loop a 160 BPM: 40 mila punti luce che compongono frasi e figure a tempo di musica.">
 <meta name="theme-color" content="#000000">
 <meta name="atlas-base" content="../ocean-earth/data/">
 <meta name="atlas-fallback" content="https://co2-info-atlas.pages.dev/">
@@ -19,14 +19,10 @@
 <!-- Etichette ancorate alla figura: poche, piccole -->
 <div id="labels" class="labels" aria-hidden="true"></div>
 
-<!-- Scritte di proiezione: una didascalia ogni tanto, un contatore, nient'altro (tasto S le toglie) -->
+<!-- Scritte di proiezione. Le frasi grandi le compongono i punti luce, nel canvas: qui restano
+     la fonte, il contatore e la linea del tempo (tasto S toglie tutto) -->
 <main id="overlay" class="overlay">
-  <div id="title" class="title">
-    <h1 id="title-text"></h1>
-    <p id="title-src" class="src"></p>
-  </div>
   <div id="caption" class="caption">
-    <p id="cap-text" class="cap-text"></p>
     <p id="cap-src" class="src"></p>
   </div>
   <div id="readout" class="readout" aria-hidden="true"></div>

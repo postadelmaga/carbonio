@@ -8,7 +8,7 @@ import {
   TOTAL_BARS,
   sceneAtBar,
   startBarOfScene,
-  captionAt,
+  stagesOf,
   CARBON_BUDGET,
   ENERGY_BUDGET,
   KEELING_ANNUAL,
@@ -17,6 +17,7 @@ import {
   EMITTERS,
   BUDGET_15,
   budgetEndYear,
+  LIVE_STATE,
   remainingBudget15,
 } from '../js/data.js';
 
@@ -75,25 +76,59 @@ test('Struttura: 8 scene da 16 battute = 128 battute (3m 12s a 160 BPM)', () => 
   assert.equal(sceneAtBar(TOTAL_BARS + 0.1).index, 0);
 });
 
-test('Didascalie: poche, brevi, mai sovrapposte e mai durante la transizione', () => {
+test('Frasi: un\'apertura e un finale per scena, righe corte, la figura resta sola piu\' di meta\' scena', () => {
   for (const sc of SCENES) {
-    const caps = sc.captions();
-    assert.ok(caps.length >= 1 && caps.length <= 3, `${sc.id}: da 1 a 3 didascalie`);
+    const texts = sc.texts();
+    assert.ok(texts.length >= 2 && texts.length <= 3, `${sc.id}: apertura e finale (piu' il titolo nella prima)`);
+    assert.equal(texts[0].from, 0, `${sc.id}: la scena comincia dalla frase`);
+    assert.equal(texts[texts.length - 1].to, SCENE_BARS, `${sc.id}: il finale resta fino al cambio`);
     let prevTo = 0;
-    let shown = 0;
-    for (const c of caps) {
-      assert.ok(c.from >= 1 || c.title, `${sc.id}: la didascalia aspetta la fine della transizione`);
-      assert.ok(c.from >= prevTo, `${sc.id}: le didascalie non si sovrappongono`);
-      assert.ok(c.to > c.from && c.to <= SCENE_BARS);
-      assert.ok(c.text.length <= 64, `${sc.id}: "${c.text}" e' troppo lunga per una riga`);
-      assert.equal(captionAt(sc, (c.from + c.to) / 2).text, c.text);
-      prevTo = c.to;
-      shown += c.to - c.from;
+    for (const t of texts) {
+      assert.ok(t.from >= prevTo && t.to > t.from, `${sc.id}: le frasi non si sovrappongono`);
+      assert.ok(t.lines.length >= 1 && t.lines.length <= 3, `${sc.id}: al massimo tre righe`);
+      for (const line of t.lines) {
+        assert.ok(line.length <= 16, `${sc.id}: "${line}" e' troppo lunga per leggersi da lontano`);
+        assert.equal(line, line.toUpperCase(), `${sc.id}: "${line}" va in maiuscolo`);
+        assert.ok(!/undefined|NaN/.test(line), `${sc.id}: "${line}" ha un dato mancante`);
+      }
+      for (const r of t.red || []) assert.ok(r < t.lines.length, `${sc.id}: riga rossa inesistente`);
+      prevTo = t.to;
     }
-    // l'animazione resta sola almeno per un terzo della scena
-    assert.ok(shown <= SCENE_BARS * 0.67, `${sc.id}: troppe battute con una scritta`);
-    assert.equal(captionAt(sc, SCENE_BARS - 0.05), null);
+
+    const plan = stagesOf(sc, true);
+    assert.deepEqual(plan.stages.map((st) => st.kind).filter((k, i, a) => k !== a[i - 1]), ['text', 'figure', 'text']);
+    // ogni volo finisce prima che cominci la tappa dopo
+    plan.stages.forEach((st, i) => {
+      const next = plan.stages[i + 1]?.start ?? SCENE_BARS;
+      assert.ok(st.start + st.fly <= next, `${sc.id}: il volo verso la tappa ${i} non fa in tempo a finire`);
+    });
+    const figure = plan.stages.find((st) => st.kind === 'figure');
+    const finale = plan.stages[plan.stages.length - 1];
+    assert.ok(finale.start - figure.start - figure.fly >= SCENE_BARS * 0.45, `${sc.id}: la figura resta troppo poco`);
+
+    // con le scritte spente la figura ha tutta la scena
+    const bare = stagesOf(sc, false);
+    assert.deepEqual(bare.stages.map((st) => st.kind), ['figure']);
+    assert.equal(bare.figStart, 0);
+    assert.equal(bare.figEnd, SCENE_BARS);
   }
+});
+
+test('Frasi: i numeri vengono dai dataset, non sono scritti a mano', () => {
+  const all = SCENES.flatMap((sc) => sc.texts().flatMap((t) => t.lines)).join(' | ');
+  assert.ok(all.includes(`OGGI: ${Math.round(LIVE_STATE.co2Ppm)} PPM`));
+  assert.ok(all.includes(`${Math.round(CARBON_BUDGET.counterfactual2025)} PPM`));
+  assert.ok(all.includes(`FINISCE NEL ${Math.floor(budgetEndYear())}`));
+  assert.ok(all.includes(`L’${ENERGY_BUDGET.splits[0].pct}% DEL CALORE`));
+  const cum = (id) => Math.round(EMITTERS.find((e) => e.id === id).cumulative);
+  assert.ok(all.includes(`USA ${cum('us')}%`) && all.includes(`UE ${cum('eu')}%`));
+  const hot = TEMP_ANNUAL.reduce((a, b) => (b[1] > a[1] ? b : a));
+  assert.ok(all.includes(`${hot[0]}: +${hot[1].toFixed(2).replace('.', ',')} °C`));
+  const ppm = new Map(KEELING_ANNUAL);
+  const last = KEELING_ANNUAL.at(-1)[0];
+  const ratio = (ppm.get(last) - ppm.get(last - 10)) / (ppm.get(1970) - ppm.get(1960));
+  assert.ok(Math.abs(ratio - Math.round(ratio)) < 0.15, 'il «N volte piu\' veloce» deve essere un numero quasi tondo');
+  assert.ok(all.includes(`${Math.round(ratio)} VOLTE`));
 });
 
 test('Coerenza scientifica dei dataset con CO2·info', () => {

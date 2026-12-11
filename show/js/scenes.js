@@ -3,7 +3,7 @@
 // (ctx.readout) e le poche etichette ancorate alla figura (ctx.labels).
 //
 // Spazio: la camera guarda da z ≈ 7,2; il quadro utile va da x −3,9 a 3,9 e da y −1,6 a 2,2.
-// Sotto y −1,6 resta libera la fascia delle didascalie.
+// Sotto y −1,6 resta libera la fascia della fonte e del contatore.
 //
 // Costo: 40 mila punti a 60 fotogrammi al secondo si scrivono in JavaScript, quindi cio' che
 // non cambia si scrive una volta sola, al primo fotogramma della scena (ctx.fresh), e nel

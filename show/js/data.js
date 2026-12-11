@@ -1,7 +1,7 @@
 // Dataset verificati (CO2·info + Atlante del clima Copernicus) e partitura dello show:
 // 8 scene da 16 battute = 128 battute (3 min 12 s a 160 BPM, in loop).
-// La scena e' l'animazione; le scritte sono poche, brevi e a tempo: ogni scena
-// ha al massimo due o tre didascalie di una riga, il resto delle battute e' solo luce.
+// La scena e' l'animazione; le scritte sono due frasi per scena, grandi e al centro, fatte
+// dagli stessi punti luce: una la apre, una la chiude; in mezzo e' solo luce.
 
 // Due colori di luce: bianco per cio' che e' naturale o misurato, rosso per l'eccesso umano.
 // Il ghiaccio (azzurro freddo) serve solo alle anomalie negative delle mappe.
@@ -160,80 +160,98 @@ const it = (v, d = 1) => v.toFixed(d).replace('.', ',');
 
 export const SCENE_BARS = 16;
 
-// from/to sono battute dentro la scena (0..16). Fuori da quelle finestre lo schermo e' solo animazione.
+// Ogni scena ha due frasi, composte dagli stessi punti luce della figura (vedi engine.js):
+//   - l'apertura: la scena comincia dalla frase, che poi si sbriciola e diventa la figura;
+//   - il finale: la figura collassa nel numero che conta, e li' resta fino al cambio.
+// from/to sono battute dentro la scena (0..16): la figura vive fra la fine dell'apertura e
+// l'inizio del finale. `red` elenca le righe rosse (l'eccesso umano), `style` e' il modo in cui
+// la frase si disfa nella figura e la figura nella frase.
+// Al massimo tre righe corte (16 lettere), tutte maiuscole: devono leggersi da lontano,
+// fatte di caratteri. Piu' la riga e' corta, piu' le lettere sono grandi.
+export const TEXT_IN = 3;        // fine dell'apertura: le lettere cominciano a sbriciolarsi
+export const TEXT_OUT = 13.5;    // inizio del finale: la figura comincia a collassare
+
 export const SCENES = [
   {
     id: 'ice',
     name: '800.000 anni',
+    style: 'sweep',
     source: 'Carote di ghiaccio antartiche (Bereiter et al. 2015) · NOAA Mauna Loa',
-    captions: () => [
-      { from: 0.15, to: 2.1, title: true, text: 'Il carbonio che resta', source: 'NOAA · Global Carbon Budget 2025 · Copernicus' },
-      { from: 3.5, to: 7.5, text: '800.000 anni di CO₂ nell’aria: mai sopra 300 ppm' },
-      { from: 11, to: 15.2, text: `Oggi: ${Math.round(LIVE_STATE.co2Ppm)} ppm. +${LIVE_STATE.co2AbovePreindPct}% in due secoli` },
+    texts: () => [
+      // il titolo dello show apre il giro, poi si rimescola nella prima frase
+      { from: 0, to: 2.5, lines: ['IL CARBONIO', 'CHE RESTA'], source: 'NOAA · Global Carbon Budget 2025 · Copernicus' },
+      { from: 2.5, to: 5, lines: ['800.000 ANNI', 'CO₂ MAI SOPRA', '300 PPM'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: [`OGGI: ${Math.round(LIVE_STATE.co2Ppm)} PPM`], red: [0] },
     ],
   },
   {
     id: 'keeling',
     name: 'Il respiro',
+    style: 'spiral',
     source: 'Osservatorio di Mauna Loa · NOAA Global Monitoring Laboratory',
-    captions: () => [
-      { from: 2.5, to: 6.5, text: 'Ogni giro è un anno: la Terra respira' },
-      { from: 10.5, to: 14.7, text: 'La CO₂ sale tre volte più in fretta che negli anni ’60' },
+    texts: () => [
+      { from: 0, to: TEXT_IN, lines: ['LA TERRA RESPIRA', 'OGNI GIRO', 'È UN ANNO'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: [`${keelingSpeedup()} VOLTE`, 'PIÙ VELOCE', 'DEGLI ANNI ’60'], red: [0] },
     ],
   },
   {
     id: 'air',
     name: 'L’aria',
+    style: 'wrap',
     source: 'Copernicus C3S ERA5 · NOAAGlobalTemp (rispetto al 1850–1900)',
-    captions: () => [
-      { from: 2.5, to: 6.5, text: 'Rosso: aria più calda del normale. 1993 → oggi' },
-      { from: 10.5, to: 14.7, text: '2024: +1,42 °C. Il limite di Parigi è 1,5' },
+    texts: () => [
+      { from: 0, to: TEXT_IN, lines: ['L’ARIA SI SCALDA', 'DAL 1993 A OGGI'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: [`${HOTTEST[0]}: +${it(HOTTEST[1], 2)} °C`, 'IL LIMITE È 1,5'], red: [0] },
     ],
   },
   {
     id: 'ocean',
     name: 'Il mare',
+    style: 'wrap',
     source: 'Copernicus Marine GLORYS12 · von Schuckmann et al. 2023',
-    captions: () => [
-      { from: 2.5, to: 6.5, text: 'Anche il mare si scalda. 1993 → oggi' },
-      { from: 10.5, to: 14.7, text: `L’${ENERGY_BUDGET.splits[0].pct}% del calore in eccesso finisce negli oceani` },
+    texts: () => [
+      { from: 0, to: TEXT_IN, lines: ['ANCHE IL MARE', 'SI SCALDA'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: [`L’${ENERGY_BUDGET.splits[0].pct}% DEL CALORE`, 'FINISCE IN MARE'] },
     ],
   },
   {
     id: 'flow',
     name: 'Dove finisce',
+    style: 'stream',
     source: 'Global Carbon Budget 2025 (medie 2015–2024)',
-    captions: () => [
-      { from: 2.5, to: 6.5, text: 'Metà della CO₂ che emettiamo resta nell’aria' },
-      { from: 10.5, to: 14.7, text: `Senza mari e foreste saremmo già a ${Math.round(CARBON_BUDGET.counterfactual2025)} ppm` },
+    texts: () => [
+      { from: 0, to: TEXT_IN, lines: ['METÀ DELLA CO₂', 'RESTA NELL’ARIA'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: ['SENZA MARI', 'E FORESTE', `${Math.round(CARBON_BUDGET.counterfactual2025)} PPM`], red: [2] },
     ],
   },
   {
     id: 'emitters',
     name: 'Chi emette',
+    style: 'fall',
     source: 'Global Carbon Budget 2025 · Our World in Data',
-    captions: () => [
-      { from: 1.2, to: 4.4, text: 'Emissioni di oggi: la Cina è quasi un terzo' },
-      { from: 6.5, to: 9.7, text: 'A testa: uno statunitense 14 tonnellate, un indiano 2' },
-      { from: 11.8, to: 15, text: 'Dal 1850 a oggi: Stati Uniti 24%, Europa 16%' },
+    texts: () => [
+      { from: 0, to: TEXT_IN, lines: ['CHI EMETTE?'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: ['DAL 1850', `USA ${cumulativeShare('us')}%`, `UE ${cumulativeShare('eu')}%`] },
     ],
   },
   {
     id: 'budget',
     name: 'Quanto resta',
+    style: 'snap',
     source: 'Global Carbon Budget 2025 · budget residuo dal 1° gennaio 2026',
-    captions: () => [
-      { from: 2.5, to: 6.5, text: 'Quanta CO₂ possiamo ancora emettere per restare sotto 1,5 °C' },
-      { from: 10.5, to: 14.7, text: `Al ritmo di oggi finisce nel ${Math.floor(budgetEndYear())}` },
+    texts: () => [
+      { from: 0, to: TEXT_IN, lines: ['QUANTA CO₂', 'CI RESTA?'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: ['AL RITMO DI OGGI', `FINISCE NEL ${Math.floor(budgetEndYear())}`], red: [1] },
     ],
   },
   {
     id: 'zero',
     name: 'Zero',
+    style: 'wrap',
     source: 'CREA / Carbon Brief · IPCC AR6 · co2-info.duckdns.org',
-    captions: () => [
-      { from: 2.5, to: 6.5, text: '2025: solare in Cina +43%, emissioni UE −3,5% l’anno' },
-      { from: 10.5, to: 14.7, text: 'Ridurre rallenta. Zero ferma il riscaldamento.' },
+    texts: () => [
+      { from: 0, to: TEXT_IN, lines: ['RIDURRE RALLENTA'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: ['ZERO FERMA', 'IL RISCALDAMENTO'] },
     ],
   },
 ];
@@ -251,13 +269,37 @@ export function startBarOfScene(index) {
   return Math.max(0, Math.min(SCENES.length - 1, index)) * SCENE_BARS;
 }
 
-// Didascalia attiva alla battuta data, oppure null: lo schermo resta all'animazione.
-export function captionAt(scene, localBar) {
-  const list = scene.captions();
-  for (let i = 0; i < list.length; i++) {
-    if (localBar >= list[i].from && localBar < list[i].to) return { ...list[i], idx: i };
+// Quante volte piu' in fretta sale la CO₂ nell'ultimo decennio rispetto agli anni '60.
+function keelingSpeedup() {
+  const ppm = new Map(KEELING_ANNUAL);
+  const last = KEELING_ANNUAL[KEELING_ANNUAL.length - 1][0];
+  return Math.round((ppm.get(last) - ppm.get(last - 10)) / (ppm.get(1970) - ppm.get(1960)));
+}
+
+// L'anno piu' caldo della serie: [anno, °C sopra il 1850–1900].
+const HOTTEST = TEMP_ANNUAL.reduce((a, b) => (b[1] > a[1] ? b : a));
+
+// Quota delle emissioni cumulate dal 1850, arrotondata (dal dataset EMITTERS).
+function cumulativeShare(id) {
+  return Math.round(EMITTERS.find((e) => e.id === id).cumulative);
+}
+
+// Le tappe di una scena, in ordine: frase, (frase), figura, frase. Con le scritte spente
+// (tasto S) resta solo la figura, per tutte e 16 le battute.
+// fly e' quanto dura il volo dei punti verso la tappa, in battute.
+export function stagesOf(scene, withText = true) {
+  const texts = withText ? scene.texts() : [];
+  if (!texts.length) {
+    return { stages: [{ kind: 'figure', start: 0, fly: 1.5 }], figStart: 0, figEnd: SCENE_BARS };
   }
-  return null;
+  const opening = texts.filter((t) => t.from < SCENE_BARS / 2);
+  const finale = texts.find((t) => t.from >= SCENE_BARS / 2) || null;
+  const stages = opening.map((t, i) => ({ kind: 'text', start: t.from, fly: i === 0 ? 1.5 : 0.75, text: t, first: i === 0 }));
+  const figStart = opening.length ? opening[opening.length - 1].to : 0;
+  stages.push({ kind: 'figure', start: figStart, fly: 1 });
+  if (finale) stages.push({ kind: 'text', start: finale.from, fly: 1, text: finale, first: false });
+  // La figura continua a muoversi per mezza battuta mentre collassa, poi il suo tempo si ferma.
+  return { stages, figStart, figEnd: finale ? finale.from + 0.5 : SCENE_BARS };
 }
 
 export { it as fmtIt };
