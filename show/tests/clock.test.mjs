@@ -113,3 +113,22 @@ test('Coerenza scientifica dei dataset con CO2·info', () => {
   assert.equal(Math.floor(budgetEndYear()), 2030);
   assert.ok(Math.abs(budgetEndYear() - (BUDGET_15.fromYear + BUDGET_15.gt / BUDGET_15.perYear)) < 1e-9);
 });
+
+test('Telecomando: codici senza lettere ambigue e QR che contiene l\'indirizzo', async () => {
+  const { newCode, validCode, qrSvg } = await import('../js/remote.js');
+  const seen = new Set();
+  for (let i = 0; i < 200; i++) {
+    const c = newCode();
+    assert.equal(c.length, 10);
+    assert.ok(validCode(c));
+    assert.ok(!/[ilo01]/.test(c), `"${c}" contiene un carattere che si confonde`);
+    seen.add(c);
+  }
+  assert.equal(seen.size, 200);
+  assert.ok(!validCode('ABCDEFGH'));
+  assert.ok(!validCode('corto'));
+  assert.ok(!validCode('../../etc/passwd'));
+
+  const svg = qrSvg('https://co2-info.duckdns.org/show/remote/#abcdefgh23');
+  assert.ok(svg.startsWith('<svg') && svg.includes('<path d="M'));
+});

@@ -172,7 +172,35 @@ body.clean .overlay, body.clean .labels { opacity: 0; }
 /* Finche' si aspetta l'avvio, dietro resta solo l'animazione: niente scritte ne' comandi. */
 body.waiting #overlay, body.waiting #labels, body.waiting #hud { visibility: hidden; }
 
-.splash-card { width: min(560px, 100%); }
+.splash { display: flex; align-items: center; justify-content: center; gap: clamp(28px, 5vw, 72px); }
+.splash-card { flex: 0 1 560px; min-width: 0; }
+
+/* ── Telecomando: il codice da inquadrare ───────────────────────────────── */
+.qr { background: #fff; line-height: 0; }
+.qr svg { display: block; width: 100%; height: auto; }
+.pair { flex: 0 0 210px; }
+.pair .qr { width: 100%; }
+.pair-title {
+  margin: 16px 0 6px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.pair-text { margin: 0; font-size: 0.82rem; line-height: 1.5; color: var(--ink-2); }
+.pair-status { margin: 10px 0 0; font-family: var(--mono); font-size: 0.72rem; color: var(--ink-3); }
+.pair-status.is-on { color: var(--ink); }
+.pair-status.is-on::before { content: "● "; }
+.remote-box { width: min(380px, 92vw); }
+.remote-box .qr { width: 100%; }
+.remote-url { margin: 12px 0 0; font-family: var(--mono); font-size: 0.7rem; color: var(--ink-2); word-break: break-all; user-select: all; }
+.remote-note { margin: 12px 0 14px; font-size: 0.8rem; line-height: 1.5; color: var(--ink-2); }
+@media (max-width: 900px) {
+  .splash { flex-direction: column; justify-content: flex-start; overflow-y: auto; }
+  .splash-card { flex: 0 0 auto; width: min(560px, 100%); }
+  .pair { flex: 0 0 auto; width: min(180px, 60vw); }
+}
 
 .sp-eyebrow {
   margin: 0;

@@ -6,6 +6,7 @@ import { RhythmClock, AudioReactivity } from './clock.js';
 import { AtlasData } from './atlas-data.js';
 import { Engine } from './engine.js';
 import { buildScenes } from './scenes.js';
+import { RemoteHost, apiBase, qrSvg } from './remote.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -180,8 +181,73 @@ const ACTIONS = {
   nudgeP: () => { clock.nudge(25); },
   mic: toggleMic,
   help: () => { $('help-modal').hidden = !$('help-modal').hidden; },
+  remote: () => { $('remote-modal').hidden = !$('remote-modal').hidden; },
 };
 const run = (name) => { Promise.resolve(ACTIONS[name]()).then(syncHud); };
+
+// ── Telecomando ────────────────────────────────────────────────────────────
+// Un telefono che ha inquadrato il QR manda comandi; qui diventano le stesse azioni dei tasti.
+// I comandi dicono lo stato voluto («buio: si'»), non «cambia»: se uno arriva due volte non fa danni.
+const clampNum = (v, a, b) => Math.max(a, Math.min(b, Number(v) || 0));
+const REMOTE = {
+  avvia: () => { if (!state.started) startShow(false); },
+  play: (v) => { if (!state.started) startShow(false); clock.playing = !!v; },
+  scena: (v) => { if (!state.started) startShow(false); jumpToScene(clampNum(v, 0, SCENES.length - 1) | 0); },
+  passo: (v) => { jumpToScene(state.sceneIdx + (v > 0 ? 1 : -1)); },
+  bpm: (v) => { clock.setBpm(clampNum(v, 80, 200)); },
+  // L'uno della battuta era sotto il dito `age` millisecondi fa: si aggancia e si recupera il viaggio.
+  sync: (v, age) => { clock.resyncDownbeat(); if (age < 1500) clock.nudge(age); engine.triggerGlitch(0.5); },
+  nudge: (v) => { clock.nudge(clampNum(v, -200, 200)); },
+  resa: (v) => { engine.cycleMode(clampNum(v, 0, 2) | 0); },
+  grana: () => { engine.cycleCell(); },
+  glitch: () => { engine.triggerGlitch(1.0); },
+  loop: (v) => { state.loopScene = !!v; },
+  scritte: (v) => { state.clean = !v; },
+  buio: (v) => { state.blackout = !!v; },
+};
+
+const remote = new RemoteHost({
+  api: apiBase(),
+  getState: (host) => ({
+    on: state.started,
+    i: state.sceneIdx,
+    bf: Math.round((((clock.barFloat % TOTAL_BARS) + TOTAL_BARS) % TOTAL_BARS) * 1000) / 1000,
+    t: Math.round(host.serverNow()),
+    bpm: clock.bpm,
+    play: clock.playing,
+    resa: engine.mode,
+    grana: engine.cellName,
+    loop: state.loopScene,
+    scritte: !state.clean,
+    buio: state.blackout,
+  }),
+  onCommand: (cmd, age) => {
+    REMOTE[cmd.c]?.(cmd.v, age);
+    syncHud();
+    remote.touch();
+  },
+  onStatus: renderRemote,
+});
+
+const REMOTE_TEXT = {
+  off: 'Telecomando non disponibile: il servizio del sito non risponde.',
+  attesa: 'In attesa del telefono.',
+  telefono: 'Telefono collegato.',
+};
+
+function renderRemote() {
+  const ok = remote.status !== 'off';
+  const svg = ok ? qrSvg(remote.phoneUrl) : '';
+  $('pair').hidden = !ok;
+  $('pair-qr').innerHTML = svg;
+  $('remote-qr').innerHTML = svg;
+  $('remote-url').textContent = ok ? remote.phoneUrl.replace(/^https?:\/\//, '') : '';
+  $('pair-status').textContent = REMOTE_TEXT[remote.status];
+  $('remote-status').textContent = REMOTE_TEXT[remote.status];
+  for (const id of ['pair-status', 'remote-status']) $(id).classList.toggle('is-on', remote.status === 'telefono');
+  $('hud-remote').classList.toggle('is-on', remote.status === 'telefono');
+  $('remote-renew').disabled = !ok;
+}
 
 window.addEventListener('mousemove', pokeHud, { passive: true });
 window.addEventListener('pointerdown', pokeHud, { passive: true });
@@ -193,14 +259,17 @@ for (const [id, name] of [
   ['hud-play', 'play'], ['hud-mode', 'mode'], ['hud-cell', 'cell'], ['hud-glitch', 'glitch'],
   ['hud-loop', 'loop'], ['hud-clean', 'clean'], ['hud-black', 'black'], ['hud-fs', 'fs'],
   ['hud-tap', 'tap'], ['hud-sync', 'sync'], ['hud-nudge-m', 'nudgeM'], ['hud-nudge-p', 'nudgeP'],
-  ['hud-mic', 'mic'], ['hud-help', 'help'],
+  ['hud-mic', 'mic'], ['hud-help', 'help'], ['hud-remote', 'remote'],
 ]) $(id).addEventListener('click', () => run(name));
 $('help-close').addEventListener('click', () => { $('help-modal').hidden = true; });
 $('help-modal').addEventListener('click', (e) => { if (e.target === $('help-modal')) $('help-modal').hidden = true; });
+$('remote-close').addEventListener('click', () => { $('remote-modal').hidden = true; });
+$('remote-modal').addEventListener('click', (e) => { if (e.target === $('remote-modal')) $('remote-modal').hidden = true; });
+$('remote-renew').addEventListener('click', () => { remote.renew(); renderRemote(); });
 
 const KEYS = {
   a: 'mode', g: 'cell', x: 'glitch', l: 'loop', s: 'clean', b: 'black', f: 'fs',
-  t: 'tap', r: 'sync', '[': 'nudgeM', ']': 'nudgeP', m: 'mic', '?': 'help',
+  t: 'tap', r: 'sync', '[': 'nudgeM', ']': 'nudgeP', m: 'mic', '?': 'help', q: 'remote',
 };
 
 window.addEventListener('keydown', (e) => {
@@ -222,6 +291,7 @@ window.addEventListener('keydown', (e) => {
     $('hud').classList.toggle('is-hidden', !state.hudPinned);
   } else if (k === 'Escape') {
     $('help-modal').hidden = true;
+    $('remote-modal').hidden = true;
     if (state.blackout) { state.blackout = false; syncHud(); }
   } else if (KEYS[k]) run(KEYS[k]);
 });
@@ -248,10 +318,14 @@ tryFetchLiveNOAA();
 // ── Ciclo ──────────────────────────────────────────────────────────────────
 let lastNow = performance.now();
 let lastReadout = '';
+let lastSig = '';
+let frameNo = 0;
 syncHud();
+renderRemote();
+remote.start();
 if (autoStart) startShow(false);
 
-window.__show = { clock, audio, atlas, engine, state, jumpToScene, startShow, SCENES, TOTAL_BARS };
+window.__show = { clock, audio, atlas, engine, state, remote, jumpToScene, startShow, SCENES, TOTAL_BARS };
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -288,7 +362,13 @@ function frame(now) {
   for (let i = 0; i < beatLeds.length; i++) beatLeds[i].classList.toggle('on', i === rhythm.barBeat);
   for (let i = 0; i < sceneButtons.length; i++) sceneButtons[i].classList.toggle('is-on', i === info.index);
 
-  if (state.started && !state.hudPinned && $('help-modal').hidden && now - state.lastActivity > 2200) {
+  // Quello che cambia dalla tastiera il telefono lo deve sapere subito.
+  if (++frameNo % 12 === 0) {
+    const sig = `${state.started}${clock.playing}${info.index}${clock.bpm}${engine.mode}${engine.cellName}${state.loopScene}${state.clean}${state.blackout}`;
+    if (sig !== lastSig) { lastSig = sig; remote.touch(); }
+  }
+
+  if (state.started && !state.hudPinned && $('help-modal').hidden && $('remote-modal').hidden && now - state.lastActivity > 2200) {
     $('hud').classList.add('is-hidden');
     document.body.classList.add('cursor-hidden');
   }

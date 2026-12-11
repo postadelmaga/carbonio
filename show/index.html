@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#000000">
 <meta name="atlas-base" content="../ocean-earth/data/">
 <meta name="atlas-fallback" content="https://co2-info-atlas.pages.dev/">
+<meta name="remote-api" content="/api/show/">
 <link rel="icon" href="../co2-info/assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -55,9 +56,17 @@
 
     <p class="sp-keys">
       <kbd>R</kbd> aggancia l’uno · <kbd>T</kbd> tap tempo · <kbd>1</kbd>–<kbd>8</kbd> scene · <kbd>A</kbd> luce / LED / ASCII ·
-      <kbd>S</kbd> senza scritte · <kbd>B</kbd> buio · <kbd>?</kbd> tutti i comandi
+      <kbd>S</kbd> senza scritte · <kbd>B</kbd> buio · <kbd>Q</kbd> telecomando · <kbd>?</kbd> tutti i comandi
     </p>
   </div>
+
+  <!-- Telecomando: il codice da inquadrare col telefono (compare solo se il servizio risponde) -->
+  <aside id="pair" class="pair" hidden>
+    <div id="pair-qr" class="qr"></div>
+    <p class="pair-title">Telecomando</p>
+    <p class="pair-text">Inquadra il codice con il telefono: da lì cambi scena, agganci il tempo e spegni la luce.</p>
+    <p id="pair-status" class="pair-status"></p>
+  </aside>
 </div>
 
 <!-- Regia (si nasconde da sola; H la blocca) -->
@@ -85,6 +94,7 @@
     <button id="hud-nudge-p" class="hb" type="button" title="Ritarda 25 ms (])">+25</button>
     <button id="hud-mic" class="hb" type="button" title="Microfono / line-in (M)">Mic</button>
     <div class="mic-meter" aria-hidden="true"><span id="mic-bar"></span></div>
+    <button id="hud-remote" class="hb" type="button" title="Telecomando dal telefono (Q)">Telefono</button>
     <button id="hud-help" class="hb" type="button" title="Comandi (?)">?</button>
   </div>
 </aside>
@@ -112,7 +122,22 @@
       <div><dt><kbd>F</kbd></dt><dd>Schermo intero</dd></div>
       <div><dt><kbd>B</kbd></dt><dd>Buio</dd></div>
       <div><dt><kbd>H</kbd></dt><dd>Blocca o nasconde questa barra</dd></div>
+      <div><dt><kbd>Q</kbd></dt><dd>Telecomando: il codice da inquadrare col telefono</dd></div>
     </dl>
+  </div>
+</div>
+
+<div id="remote-modal" class="help-modal" hidden>
+  <div class="help-box remote-box">
+    <div class="help-head">
+      <h3>Telecomando</h3>
+      <button id="remote-close" class="hb" type="button">✕</button>
+    </div>
+    <div id="remote-qr" class="qr"></div>
+    <p id="remote-url" class="remote-url"></p>
+    <p id="remote-status" class="pair-status"></p>
+    <p class="remote-note">Chi inquadra questo codice comanda lo show. Se l’ha visto chi non doveva, un codice nuovo scollega tutti.</p>
+    <button id="remote-renew" class="hb" type="button">Nuovo codice</button>
   </div>
 </div>
 

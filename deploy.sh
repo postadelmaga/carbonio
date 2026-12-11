@@ -134,9 +134,11 @@ fi
 # Presentazione audiovisiva Three.js a 160 BPM (/show/)
 if [ -f "$SRC_DIR/show/index.html" ]; then
   mkdir -p "$BUILD_DIR/show"
-  cp -R "$SRC_DIR/show/index.html" "$SRC_DIR/show/style.css" "$SRC_DIR/show/js" "$SRC_DIR/show/vendor" "$BUILD_DIR/show/"
+  cp -R "$SRC_DIR/show/index.html" "$SRC_DIR/show/style.css" "$SRC_DIR/show/js" "$SRC_DIR/show/vendor" "$SRC_DIR/show/remote" "$BUILD_DIR/show/"
   SHOW_OE_URL="${OE_DATA_URL:-https://co2-info-atlas.pages.dev/}"
   sed -i "s|<meta name=\"atlas-base\" content=\"../ocean-earth/data/\">|<meta name=\"atlas-base\" content=\"$SHOW_OE_URL\">|; s|<meta name=\"atlas-fallback\" content=\"https://co2-info-atlas.pages.dev/\">|<meta name=\"atlas-fallback\" content=\"/ocean-earth/data/\">|; s|href=\"../co2-info/assets/favicon.svg\"|href=\"/assets/favicon.svg\"|" "$BUILD_DIR/show/index.html"
+  # Il telecomando per il telefono (/show/remote/): parla con /api/show/ della bacheca.
+  sed -i "s|href=\"../../co2-info/assets/favicon.svg\"|href=\"/assets/favicon.svg\"|" "$BUILD_DIR/show/remote/index.html"
 fi
 
 # I sorgenti tengono un placeholder perche' l'URL pubblico lo decide il deploy,

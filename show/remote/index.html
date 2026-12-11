@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Telecomando · Il carbonio che resta</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#000000">
+<meta name="remote-api" content="/api/show/">
+<link rel="icon" href="../../co2-info/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="remote.css">
+</head>
+<body>
+
+<header class="top">
+  <span class="brand">Il carbonio che resta</span>
+  <span id="link" class="link" data-status="cerca"><i></i><span id="link-text">Cerco lo schermo…</span></span>
+</header>
+
+<!-- Senza codice: si arriva qui solo aprendo la pagina a mano -->
+<section id="gate" class="gate" hidden>
+  <h1>Telecomando</h1>
+  <p>Sul computer che proietta apri lo show e premi <kbd>Q</kbd>: inquadra il codice che compare, oppure scrivi qui le lettere in fondo al suo indirizzo.</p>
+  <form id="gate-form">
+    <input id="gate-code" type="text" inputmode="text" autocapitalize="none" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="16" placeholder="codice" aria-label="Codice del telecomando">
+    <button type="submit">Collega</button>
+  </form>
+</section>
+
+<main id="deck" class="deck" hidden>
+
+  <!-- Dove siamo -->
+  <section class="now" aria-live="off">
+    <div class="now-num" id="now-num">–</div>
+    <div class="now-body">
+      <div class="now-name" id="now-name">…</div>
+      <div class="now-sub"><span id="now-bar">battuta –/16</span> · <span id="now-bpm">– BPM</span></div>
+    </div>
+    <div class="leds" id="leds" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="now-line" aria-hidden="true"><i id="now-fill"></i></div>
+  </section>
+
+  <button id="b-start" class="k wide primary" type="button" hidden>Avvia lo show</button>
+
+  <section class="row c3">
+    <button class="k" type="button" data-c="passo" data-v="-1" aria-label="Scena precedente">◀</button>
+    <button class="k primary" type="button" id="b-play" aria-label="Play o pausa">❚❚</button>
+    <button class="k" type="button" data-c="passo" data-v="1" aria-label="Scena successiva">▶</button>
+  </section>
+
+  <section class="row c4" id="scenes"></section>
+
+  <h2>Tempo</h2>
+  <section class="row c2">
+    <button class="k tall" type="button" id="b-tap">Tap<small id="tap-hint">batti il tempo</small></button>
+    <button class="k tall accent" type="button" id="b-sync">Aggancia l’1<small>sul colpo di cassa</small></button>
+  </section>
+  <section class="row c4">
+    <button class="k small" type="button" data-c="nudge" data-v="-25">−25 ms</button>
+    <button class="k small" type="button" data-c="nudge" data-v="25">+25 ms</button>
+    <button class="k small" type="button" id="b-bpm-m">BPM −</button>
+    <button class="k small" type="button" id="b-bpm-p">BPM +</button>
+  </section>
+
+  <h2>Luce</h2>
+  <section class="row c3" id="modes">
+    <button class="k" type="button" data-mode="0">Luce</button>
+    <button class="k" type="button" data-mode="1">LED</button>
+    <button class="k" type="button" data-mode="2">ASCII</button>
+  </section>
+  <section class="row c2">
+    <button class="k" type="button" data-c="grana">Grana<small id="cell-name">–</small></button>
+    <button class="k" type="button" data-c="glitch">Glitch</button>
+  </section>
+
+  <h2>Schermo</h2>
+  <section class="row c3">
+    <button class="k" type="button" id="b-loop">Ripeti<small>la scena</small></button>
+    <button class="k" type="button" id="b-text">Scritte</button>
+    <button class="k danger" type="button" id="b-black">Buio</button>
+  </section>
+
+  <p class="foot">Lo schermo intero si accende solo dal computer (tasto <kbd>F</kbd>): i browser non lo lasciano fare da lontano.</p>
+</main>
+
+<script type="module" src="phone.js"></script>
+</body>
+</html>

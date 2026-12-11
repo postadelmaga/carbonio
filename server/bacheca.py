@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 bacheca.py — il pezzo di server del sito: le reazioni sotto ogni sezione, i
-messaggi della bacheca e la chat dei lettori.
+messaggi della bacheca, la chat dei lettori e il telecomando dello show.
 
 Scritto con la sola libreria standard, come il resto del progetto: niente
 pacchetti da installare, niente catena di dipendenze da sorvegliare, un file
@@ -23,6 +23,12 @@ doppioni, i collegamenti restano testo, e dalla moderazione si puo' nascondere
 un messaggio o bloccare chi l'ha scritto (per impronta). Dopo trenta giorni i
 messaggi si cancellano del tutto.
 
+Il telecomando dello show (dall'11 dic 2026) passa di qui ma non lascia
+traccia: lo schermo che proietta /show/ apre una stanza con un codice casuale,
+il telefono che ha inquadrato quel codice ci manda i comandi. Tutto resta in
+memoria, niente su disco, e la stanza sparisce da sola quando lo schermo si
+spegne.
+
 Variabili d'ambiente:
   BACHECA_DB     percorso del file SQLite     (default /dati/bacheca.sqlite)
   BACHECA_SALT   sale per l'impronta dell'IP  (obbligatoria)
@@ -37,6 +43,7 @@ Variabili d'ambiente:
                    sullo stesso dominio e non serve niente.
 """
 
+import collections
 import hashlib
 import http.server
 import json
@@ -108,6 +115,81 @@ def presenza(codice, imp):
 def assenza(codice):
     with presenti_lock:
         presenti.pop(codice, None)
+
+
+# ── Telecomando dello show ──────────────────────────────────────────────────
+# Lo schermo (il computer col proiettore) e il telefono non si vedono fra loro:
+# si parlano attraverso una stanza, che qui e' solo un dizionario in memoria.
+# Il codice della stanza lo sceglie lo schermo, a caso, ed e' l'unico segreto:
+# chi lo conosce comanda lo show, per questo viaggia solo dentro il QR.
+#
+#   schermo  → POST /api/show/<codice>/stato     dice com'e' messo, apre la stanza
+#   schermo  → GET  /api/show/<codice>/comandi   aspetta i comandi (richiesta lunga)
+#   telefono → POST /api/show/<codice>/comando   manda un comando
+#   telefono → GET  /api/show/<codice>/stato     aspetta lo stato (richiesta lunga)
+#
+# Le richieste lunghe restano aperte finche' non c'e' qualcosa di nuovo, al
+# massimo TELE_ATTESA secondi: cosi' un tasto premuto sul telefono arriva allo
+# schermo subito, senza che nessuno debba chiedere di continuo.
+TELE_CODICE   = re.compile(r'/api/show/([a-z0-9]{8,16})/(stato|comandi|comando)')
+TELE_COMANDI  = {'avvia', 'play', 'scena', 'passo', 'bpm', 'sync', 'nudge', 'resa',
+                 'grana', 'glitch', 'loop', 'scritte', 'buio'}   # lista chiusa
+TELE_ATTESA   = 25              # secondi di una richiesta lunga
+TELE_VITA     = 2 * 3600        # una stanza senza schermo da tanto si butta
+TELE_STANZE   = 200             # tetto alle stanze aperte insieme
+TELE_PER_IP   = 4               # e a quelle aperte dallo stesso indirizzo
+TELE_CODA     = 64              # comandi tenuti per chi si ricollega
+TELE_IN_ATTESA = 8              # richieste lunghe insieme sulla stessa stanza
+TELE_RAFFICA  = (40, 3.0)       # al massimo 40 comandi in 3 secondi
+TELE_STATO    = 700             # byte dello stato, una volta scritto in JSON
+
+stanze_lock = threading.Lock()
+stanze = {}                     # codice -> Stanza
+
+
+class Stanza:
+    __slots__ = ('cond', 'comandi', 'n', 'stato', 'v', 'schermo', 'telefono',
+                 'imp', 'recenti', 'in_attesa')
+
+    def __init__(self, imp):
+        self.cond = threading.Condition()
+        self.comandi = collections.deque(maxlen=TELE_CODA)
+        # I numeri dei comandi partono dall'ora, non da zero: se il servizio
+        # riparte, uno schermo rimasto aperto non scambia i comandi nuovi per
+        # comandi gia' eseguiti.
+        self.n = int(time.time() * 1000)
+        self.stato = {}
+        self.v = 0
+        self.schermo = time.time()
+        self.telefono = 0.0
+        self.imp = imp
+        self.recenti = collections.deque(maxlen=TELE_RAFFICA[0])
+        self.in_attesa = 0
+
+
+def stanza(codice, crea_per=None):
+    """La stanza con quel codice. La puo' aprire solo lo schermo (crea_per e'
+    la sua impronta): un telefono con un codice sbagliato non trova niente."""
+    ora = time.time()
+    with stanze_lock:
+        for k in [k for k, st in stanze.items() if ora - st.schermo > TELE_VITA]:
+            del stanze[k]
+        st = stanze.get(codice)
+        if st is None and crea_per:
+            if len(stanze) >= TELE_STANZE:
+                return None
+            if sum(1 for x in stanze.values() if x.imp == crea_per) >= TELE_PER_IP:
+                # la piu' vecchia dello stesso indirizzo lascia il posto: chi
+                # ricarica la pagina con un codice nuovo non resta chiuso fuori
+                vecchia = min((k for k, x in stanze.items() if x.imp == crea_per),
+                              key=lambda k: stanze[k].schermo)
+                del stanze[vecchia]
+            st = stanze[codice] = Stanza(crea_per)
+        return st
+
+
+def millis():
+    return int(time.time() * 1000)
 
 
 def db():
@@ -385,6 +467,109 @@ class Gestore(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass    # i log li tiene Caddy
 
+    # ── telecomando dello show ────────────────────────────────────────────
+    def telecomando(self, codice, cosa, dati):
+        try:
+            self._telecomando(codice, cosa, dati)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            # chi aspettava se n'e' andato (telefono in tasca, pagina chiusa)
+            self.close_connection = True
+
+    def _telecomando(self, codice, cosa, dati):
+        scrive = dati is not None
+        m = re.search(r'(?:^|&)dopo=(\d{1,15})(?:&|$)', self.path.partition('?')[2])
+        dopo = int(m.group(1)) if m else 0
+
+        # Lo schermo dice com'e' messo. E' l'unica richiesta che apre una stanza.
+        if cosa == 'stato' and scrive:
+            stato = dati.get('stato') if isinstance(dati, dict) else None
+            if not isinstance(stato, dict) or len(json.dumps(stato)) > TELE_STATO \
+                    or not all(isinstance(x, (int, float, str, bool)) for x in stato.values()):
+                return self.rispondi(400, {'errore': 'stato non valido'})
+            st = stanza(codice, crea_per=impronta(self.ip()))
+            if st is None:
+                return self.rispondi(429, {'errore': 'troppe stanze'})
+            # la risposta si prepara col lucchetto e si spedisce senza: una
+            # connessione lenta non deve tenere ferma la stanza
+            with st.cond:
+                st.stato = stato
+                st.v += 1
+                st.schermo = time.time()
+                st.cond.notify_all()
+                fuori = {'ok': True, 'n': st.n, 'ora': millis(),
+                         'telefono': time.time() - st.telefono < 40}
+            return self.rispondi(200, fuori)
+
+        st = stanza(codice)
+        if st is None:
+            return self.rispondi(404, {'errore': 'stanza'})
+
+        # Il telefono manda un comando.
+        if cosa == 'comando' and scrive:
+            c = dati.get('c') if isinstance(dati, dict) else None
+            v = dati.get('v', 0) if isinstance(dati, dict) else None
+            r = dati.get('r', 0) if isinstance(dati, dict) else None
+            buoni = all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                        and x == x and abs(x) <= 5000 for x in (v, r))
+            if c not in TELE_COMANDI or not buoni:
+                return self.rispondi(400, {'errore': 'comando sconosciuto'})
+            ora = time.time()
+            with st.cond:
+                st.telefono = ora
+                pieno = len(st.recenti) == TELE_RAFFICA[0] and ora - st.recenti[0] < TELE_RAFFICA[1]
+                if not pieno:
+                    st.recenti.append(ora)
+                    st.n += 1
+                    # t e' l'ora di arrivo: lo schermo ci misura il ritardo del viaggio
+                    st.comandi.append({'n': st.n, 'c': c, 'v': v, 'r': r, 't': millis()})
+                    st.cond.notify_all()
+                fuori = {'ok': True, 'n': st.n, 'ora': millis(), 'schermo': ora - st.schermo < 12}
+            if pieno:
+                return self.rispondi(429, {'errore': 'troppi comandi'})
+            return self.rispondi(200, fuori)
+
+        if scrive or cosa == 'comando':
+            return self.rispondi(404, {'errore': 'niente qui'})
+
+        # Richieste lunghe: lo schermo aspetta i comandi, il telefono lo stato.
+        dello_schermo = cosa == 'comandi'
+        inizio = time.time()
+        fine = inizio + TELE_ATTESA
+        with st.cond:
+            if dello_schermo:
+                st.schermo = time.time()
+                nuovo = lambda: st.n > dopo or dopo > st.n
+            else:
+                st.telefono = time.time()
+                nuovo = lambda: st.v != dopo
+            troppe = not nuovo() and st.in_attesa >= TELE_IN_ATTESA
+            if not troppe and not nuovo():
+                st.in_attesa += 1
+                try:
+                    while not nuovo():
+                        resta = fine - time.time()
+                        if resta <= 0:
+                            break
+                        st.cond.wait(resta)
+                finally:
+                    st.in_attesa -= 1
+            ora = time.time()
+            # attesa: quanto la richiesta e' rimasta ferma qui. Chi la riceve lo
+            # toglie dal tempo di andata e ritorno per regolare il suo orologio.
+            attesa = int((ora - inizio) * 1000)
+            if dello_schermo:
+                st.schermo = ora
+                fuori = {'n': st.n, 'ora': millis(), 'attesa': attesa,
+                         'comandi': [x for x in st.comandi if x['n'] > dopo] if dopo <= st.n else [],
+                         'telefono': ora - st.telefono < 40}
+            else:
+                st.telefono = ora
+                fuori = {'v': st.v, 'stato': st.stato, 'ora': millis(), 'attesa': attesa,
+                         'schermo': ora - st.schermo < 12}
+        if troppe:
+            return self.rispondi(429, {'errore': 'troppe attese'})
+        return self.rispondi(200, fuori)
+
     # ── rotte ─────────────────────────────────────────────────────────────
     def do_OPTIONS(self):
         self.send_response(204)
@@ -397,6 +582,9 @@ class Gestore(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         percorso = self.path.split('?')[0].rstrip('/')
+        tele = TELE_CODICE.fullmatch(percorso)
+        if tele:
+            return self.telecomando(tele.group(1), tele.group(2), None)
         if percorso == '/api/stato':
             # niente cache condivisa: la risposta contiene anche i voti di chi
             # la chiede, e finirebbe servita a un altro
@@ -446,6 +634,10 @@ class Gestore(http.server.BaseHTTPRequestHandler):
         if dati is None:
             return self.rispondi(400, {'errore': 'corpo non valido'})
         imp = impronta(self.ip())
+
+        tele = TELE_CODICE.fullmatch(percorso)
+        if tele:
+            return self.telecomando(tele.group(1), tele.group(2), dati)
 
         if percorso == '/api/reazione':
             sezione = str(dati.get('sezione', ''))
