@@ -117,6 +117,8 @@ body.clean .overlay, body.clean .labels { opacity: 0; }
   will-change: transform, opacity;
 }
 .lbl.is-red { color: var(--red); }
+/* Il dato che la figura sta dicendo adesso (l'anno e i gradi sopra la colonna): si legge da lontano. */
+.lbl.is-big { font-size: clamp(0.9rem, 1.55vw, 2.1rem); font-weight: 600; letter-spacing: 0.03em; }
 
 .progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.05); }
 .progress i { display: block; height: 100%; width: 0%; background: rgba(238, 242, 246, 0.5); }

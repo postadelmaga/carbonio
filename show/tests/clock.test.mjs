@@ -124,11 +124,17 @@ test('Frasi: i numeri vengono dai dataset, non sono scritti a mano', () => {
   assert.ok(all.includes(`USA ${cum('us')}%`) && all.includes(`UE ${cum('eu')}%`));
   const hot = TEMP_ANNUAL.reduce((a, b) => (b[1] > a[1] ? b : a));
   assert.ok(all.includes(`${hot[0]}: +${hot[1].toFixed(2).replace('.', ',')} °C`));
-  const ppm = new Map(KEELING_ANNUAL);
-  const last = KEELING_ANNUAL.at(-1)[0];
-  const ratio = (ppm.get(last) - ppm.get(last - 10)) / (ppm.get(1970) - ppm.get(1960));
-  assert.ok(Math.abs(ratio - Math.round(ratio)) < 0.15, 'il «N volte piu\' veloce» deve essere un numero quasi tondo');
-  assert.ok(all.includes(`${Math.round(ratio)} VOLTE`));
+  // CO₂ e temperatura: dal primo all'ultimo anno di Mauna Loa
+  const temps = new Map(TEMP_ANNUAL);
+  const [y0, p0] = KEELING_ANNUAL[0];
+  const [y1, p1] = KEELING_ANNUAL.at(-1);
+  assert.ok(temps.has(y0) && temps.has(y1), 'la serie delle temperature copre tutti gli anni di Mauna Loa');
+  assert.ok(all.includes(`+${Math.round(p1 - p0)} PPM`));
+  assert.ok(all.includes(`+${(temps.get(y1) - temps.get(y0)).toFixed(1).replace('.', ',')} °C`));
+  assert.ok(all.includes(`DAL ${y0}`));
+  // l'aumento non dipende dalla scelta dei due anni estremi: le medie dei decenni dicono lo stesso
+  const mean = (a, b) => { let t = 0; for (let y = a; y <= b; y++) t += temps.get(y); return t / (b - a + 1); };
+  assert.ok(Math.abs(mean(y1 - 9, y1) - mean(y0, y0 + 9) - (temps.get(y1) - temps.get(y0))) < 0.1);
 });
 
 test('Coerenza scientifica dei dataset con CO2·info', () => {

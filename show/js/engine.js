@@ -31,13 +31,11 @@ const FLIGHTS = {
   random: { f: 0.55, amp: 0.55, bias: [0, 0, 0], spin: 0, order: (nx, ny, a) => a },
   // ghiaccio: le lettere colano da sinistra a destra, come la scansione della curva
   sweep: { f: 0.4, amp: 0.3, bias: [0.35, -0.3, 0], spin: 0, order: (nx, ny, a) => (nx * 0.5 + 0.5) * 0.85 + a * 0.15 },
-  // respiro: risucchiate a spirale, dal centro verso fuori
-  spiral: { f: 0.45, amp: 0.25, bias: [0, 0, 0], spin: 0.9, order: (nx, ny, a) => Math.min(1, Math.hypot(nx, ny * 0.4)) * 0.8 + a * 0.2 },
   // globi: si gonfiano verso chi guarda e si avvolgono sulla sfera, dai bordi verso il centro
   wrap: { f: 0.45, amp: 0.3, bias: [0, 0, 1.5], spin: 0.25, order: (nx, ny, a) => (1 - Math.min(1, Math.hypot(nx, ny * 0.4))) * 0.8 + a * 0.2 },
   // flusso: le porta via la corrente, verso destra
   stream: { f: 0.4, amp: 0.2, bias: [1.1, 0, 0], spin: 0, order: (nx, ny, a) => (0.5 - nx * 0.5) * 0.8 + a * 0.2 },
-  // emettitori: si sbriciolano dal basso e cadono nelle colonne
+  // colonne (CO₂ e gradi, emettitori): si sbriciolano dal basso e cadono al loro posto
   fall: { f: 0.45, amp: 0.2, bias: [0, -0.9, 0], spin: 0, order: (nx, ny, a) => (ny * 0.5 + 0.5) * 0.7 + a * 0.3 },
   // budget: a blocchi, di scatto, sui sedicesimi
   snap: { f: 0.22, amp: 0.08, bias: [0, 0, 0], spin: 0, order: (nx, ny, a, b) => Math.floor(b * 8) / 8 },
@@ -597,7 +595,7 @@ export class Engine {
       if (v.z > 1 || v.z < -1) continue;
       out.push({
         x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h,
-        text: l.text, align: l.align || 'center', alpha: Math.min(1, l.alpha), red: !!l.red,
+        text: l.text, align: l.align || 'center', alpha: Math.min(1, l.alpha), red: !!l.red, big: !!l.big,
       });
     }
   }

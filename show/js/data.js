@@ -185,13 +185,13 @@ export const SCENES = [
     ],
   },
   {
-    id: 'keeling',
-    name: 'Il respiro',
-    style: 'spiral',
-    source: 'Osservatorio di Mauna Loa · NOAA Global Monitoring Laboratory',
+    id: 'pair',
+    name: 'CO₂ e gradi',
+    style: 'fall',
+    source: 'NOAA GML Mauna Loa · NOAAGlobalTemp (rispetto al 1850–1900)',
     texts: () => [
-      { from: 0, to: TEXT_IN, lines: ['LA TERRA RESPIRA', 'OGNI GIRO', 'È UN ANNO'] },
-      { from: TEXT_OUT, to: SCENE_BARS, lines: [`${keelingSpeedup()} VOLTE`, 'PIÙ VELOCE', 'DEGLI ANNI ’60'], red: [0] },
+      { from: 0, to: TEXT_IN, lines: ['PIÙ CO₂', 'PIÙ CALDO'] },
+      { from: TEXT_OUT, to: SCENE_BARS, lines: [`+${PAIR_RISE.ppm} PPM`, `+${it(PAIR_RISE.temp, 1)} °C`, `DAL ${PAIR_RISE.from}`], red: [1] },
     ],
   },
   {
@@ -269,12 +269,13 @@ export function startBarOfScene(index) {
   return Math.max(0, Math.min(SCENES.length - 1, index)) * SCENE_BARS;
 }
 
-// Quante volte piu' in fretta sale la CO₂ nell'ultimo decennio rispetto agli anni '60.
-function keelingSpeedup() {
-  const ppm = new Map(KEELING_ANNUAL);
-  const last = KEELING_ANNUAL[KEELING_ANNUAL.length - 1][0];
-  return Math.round((ppm.get(last) - ppm.get(last - 10)) / (ppm.get(1970) - ppm.get(1960)));
-}
+// Di quanto sono salite CO₂ e temperatura dal primo anno di Mauna Loa all'ultimo della serie.
+export const PAIR_RISE = (() => {
+  const temps = new Map(TEMP_ANNUAL);
+  const [y0, p0] = KEELING_ANNUAL[0];
+  const [y1, p1] = KEELING_ANNUAL[KEELING_ANNUAL.length - 1];
+  return { from: y0, to: y1, ppm: Math.round(p1 - p0), temp: temps.get(y1) - temps.get(y0) };
+})();
 
 // L'anno piu' caldo della serie: [anno, °C sopra il 1850–1900].
 const HOTTEST = TEMP_ANNUAL.reduce((a, b) => (b[1] > a[1] ? b : a));

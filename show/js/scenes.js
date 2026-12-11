@@ -234,84 +234,129 @@ function makeIce() {
   };
 }
 
-// ── 2 · Il respiro ───────────────────────────────────────────────────────────
-// La curva di Mauna Loa avvolta come il solco di un disco: un giro = un anno, il raggio
-// e' la CO₂. Il solco si allarga sempre piu' in fretta. Gira a tempo.
-function makeKeeling() {
-  const N_SP = 30000;
-  const YEARS = KEELING_ANNUAL.length;
-  const R_IN = 0.45, R_OUT = 2.45, PPM0 = 312, PPM1 = 431;
-  const rad = new Float32Array(N_SP), ca = new Float32Array(N_SP), sa = new Float32Array(N_SP);
-  const hgt = new Float32Array(N_SP), age = new Float32Array(N_SP);
-  const cr0 = new Float32Array(N_SP), cg0 = new Float32Array(N_SP), cb0 = new Float32Array(N_SP);
-  for (let k = 0; k < N_SP; k++) {
-    const f = (k / N_SP) * YEARS;
-    const yi = Math.min(YEARS - 1, Math.floor(f));
-    const fr = f - yi;
-    const base = KEELING_ANNUAL[yi][1];
-    const next = yi < YEARS - 1 ? KEELING_ANNUAL[yi + 1][1] : base + 2.6;
-    const amp = 2.65 + 0.01 * yi;
-    // Ciclo stagionale: massimo a maggio, minimo a fine settembre.
-    const ppm = lerp(base, next, fr) + amp * Math.cos((TAU * (fr * 12 + 0.5 - 5.2)) / 12);
-    rad[k] = R_IN + ((ppm - PPM0) / (PPM1 - PPM0)) * (R_OUT - R_IN);
-    ca[k] = Math.cos(fr * TAU);
-    sa[k] = Math.sin(fr * TAU);
-    hgt[k] = (f / YEARS - 0.5) * 0.8;
-    age[k] = f / YEARS;
-    // Bianco finche' la crescita e' lenta, rosso negli ultimi decenni.
-    const hot = smooth(ramp(age[k], 0.35, 1));
-    cr0[k] = lerp(WR, RR, hot); cg0[k] = lerp(WG, RG, hot); cb0[k] = lerp(WB, RB, hot);
+// ── 2 · CO₂ e temperatura ────────────────────────────────────────────────────
+// Le due misure nello stesso quadro, anno per anno dal 1959: la temperatura globale e' una
+// fila di colonne rosse, la CO₂ di Mauna Loa una linea bianca che ci corre sopra. Le due scale
+// sono allineate con una retta ai minimi quadrati (temperatura in funzione della CO₂), cosi'
+// la linea passa dove starebbero le colonne se dipendessero solo da lei: salgono insieme.
+function makePair() {
+  const X0 = -3.5, X1 = 3.5, YB = -1.35, SY = 2.0;       // SY: unita' di quadro per grado
+  const temps = new Map(TEMP_ANNUAL);
+  const rows = KEELING_ANNUAL.filter(([yr]) => temps.has(yr)).map(([yr, ppm]) => ({ yr, ppm, temp: temps.get(yr) }));
+  const NY = rows.length;
+  const xOf = (i) => X0 + ((i + 0.5) / NY) * (X1 - X0);
+  const yT = (temp) => YB + temp * SY;
+  // temperatura ≈ A + B · ppm
+  let B = 0, A = 0;
+  {
+    const mp = rows.reduce((a, r) => a + r.ppm, 0) / NY, mt = rows.reduce((a, r) => a + r.temp, 0) / NY;
+    let sxy = 0, sxx = 0;
+    for (const r of rows) { sxy += (r.ppm - mp) * (r.temp - mt); sxx += (r.ppm - mp) * (r.ppm - mp); }
+    B = sxy / sxx; A = mt - B * mp;
   }
-  // Onda che corre dal centro al bordo a disco finito: sin⁶ in tabella.
-  const LUT = 256;
-  const pulse = new Float32Array(LUT);
-  for (let q = 0; q < LUT; q++) pulse[q] = Math.pow(Math.max(0, Math.sin((q / LUT) * TAU)), 6);
+  const yC = (ppm) => yT(A + B * ppm);
+  const T_MAX = Math.max(...rows.map((r) => r.temp));
+
+  // Colonne: 4 LED di larghezza, una riga ogni 0,024.
+  const COLS = 4, COL_P = 0.021, ROW_P = 0.024;
+  const bars = [];
+  rows.forEach((r, i) => {
+    const nRows = Math.max(1, Math.round((yT(r.temp) - YB) / ROW_P));
+    for (let q = 0; q < nRows; q++) for (let c = 0; c < COLS; c++) {
+      bars.push([xOf(i) + (c - (COLS - 1) / 2) * COL_P, YB + (q + 0.5) * ROW_P, i, (q + 1) / nRows, q === nRows - 1 ? 1 : 0]);
+    }
+  });
+  const N_BAR = bars.length;
+  const barX = new Float32Array(N_BAR), barY = new Float32Array(N_BAR), barU = new Float32Array(N_BAR);
+  const barI = new Uint8Array(N_BAR), barTop = new Uint8Array(N_BAR);
+  bars.forEach((v, k) => { barX[k] = v[0]; barY[k] = v[1]; barI[k] = v[2]; barU[k] = v[3]; barTop[k] = v[4]; });
+
+  // Linea della CO₂: punti distribuiti per lunghezza d'arco, su tre corsie per darle spessore.
+  const N_LINE = 7000;
+  const lineX = new Float32Array(N_LINE), lineY = new Float32Array(N_LINE), lineF = new Float32Array(N_LINE);
+  {
+    const acc = new Float32Array(NY);
+    for (let i = 1; i < NY; i++) acc[i] = acc[i - 1] + Math.hypot(xOf(i) - xOf(i - 1), yC(rows[i].ppm) - yC(rows[i - 1].ppm));
+    for (let k = 0, i = 0; k < N_LINE; k++) {
+      const d = (k / (N_LINE - 1)) * acc[NY - 1];
+      while (i < NY - 2 && acc[i + 1] < d) i++;
+      const f = clamp01((d - acc[i]) / (acc[i + 1] - acc[i] || 1));
+      lineF[k] = i + f;                                   // anno (frazionario) a cui appartiene
+      lineX[k] = lerp(xOf(i), xOf(i + 1), f);
+      lineY[k] = lerp(yC(rows[i].ppm), yC(rows[i + 1].ppm), f) + ((k % 3) - 1) * 0.011;
+    }
+  }
+
+  // Righe di riferimento della temperatura (punteggiate) e linea di base.
+  const GRID = [0.5, 1.0];
+  const N_GRID = 240, N_BASE = 500;
+  const I_LINE = N_BAR, I_GRID = I_LINE + N_LINE, I_BASE = I_GRID + GRID.length * N_GRID, I_DUST = I_BASE + N_BASE;
+  const N_DUST = 6000;
+  const TICKS = rows.map((r, i) => [r.yr, i]).filter(([yr]) => yr % 20 === 0);
+  const signed = (v) => `${v < 0 ? '−' : '+'}${fmtIt(Math.abs(v), 2)}`;
 
   return function fill(ctx) {
-    const { P, bar, spin, t, kick, half, n } = ctx;
-    const drawn = Math.pow(ramp(bar, 0.3, 11), 1.25);
-    const head = drawn * N_SP;
-    const done = ramp(bar, 11, 12);
-    const rot = spin * (TAU / 2);
-    const breath = 1 + 0.018 * half;
-    const cr = Math.cos(rot) * breath, sr = Math.sin(rot) * breath;
-    const steady = 0.3 + 0.25 * done + 0.12 * kick;
-    const phase = (bar - 11) * 2.4;
-
-    for (let k = 0; k < N_SP; k++) {
-      if (k > head) { put(P, k, 0, hgt[k], 0, 0, 0, 0, 0); continue; }
-      const behind = (head - k) / N_SP;
-      // I solchi interni sono fitti e si sommano: meno luce e punti piu' piccoli al centro.
-      const sparse = 0.45 + 0.55 * age[k];
-      let b = steady * sparse;
-      let s = 0.013 + 0.015 * age[k];
-      if (done < 1) {
-        // Scia dietro la testa: l'ultimo decimo del solco e' piu' acceso, la punta molto di piu'.
-        if (behind < 0.05) { const q = 1 - behind * 20; b += 0.3 * q * q * (1 - done) * sparse; }
-        if (behind < 0.004) { const q = 1 - behind * 250; b += 0.9 * q * (1 - done); s += 0.025 * q; }
-      }
-      if (done > 0) {
-        const ph = (age[k] * 10 - phase) / TAU;
-        b += 0.9 * done * pulse[((ph - Math.floor(ph)) * LUT) | 0];
-      }
-      const r = rad[k];
-      put(P, k, (ca[k] * cr - sa[k] * sr) * r, hgt[k], (sa[k] * cr + ca[k] * sr) * r, cr0[k] * b, cg0[k] * b, cb0[k] * b, s);
+    const { P, bar, t, kick, n } = ctx;
+    if (ctx.fresh) {
+      for (let k = 0; k < N_BAR; k++) put(P, k, barX[k], barY[k], 0, 0, 0, 0, 0);
+      for (let k = 0; k < N_LINE; k++) put(P, I_LINE + k, lineX[k], lineY[k], 0.06, 0, 0, 0, 0);
+      GRID.forEach((g, gi) => {
+        for (let k = 0; k < N_GRID; k++) put(P, I_GRID + gi * N_GRID + k, X0 + (k / (N_GRID - 1)) * (X1 - X0), yT(g), -0.02, 0, 0, 0, 0);
+      });
+      for (let k = 0; k < N_BASE; k++) put(P, I_BASE + k, X0 + (k / (N_BASE - 1)) * (X1 - X0), YB - 0.02, 0, 0, 0, 0, 0);
+      // Il grafico usa meta' dei punti: del resto solo una parte fa da pulviscolo, gli altri restano spenti.
+      for (let i = I_DUST + N_DUST; i < n; i++) put(P, i, 0, YB, 0, 0, 0, 0, 0);
     }
-    dust(ctx, N_SP, n);
 
-    // La camera sta vicina finche' il disco e' piccolo e arretra mentre cresce; a disco finito
-    // sale per guardarlo piu' dall'alto.
-    const grow = ramp(rad[Math.min(N_SP - 1, head | 0)], R_IN, R_OUT);
-    const dist = lerp(3.8, 7.7, Math.pow(grow, 0.8));
-    const elev = lerp(0.5, 0.78, smooth(ramp(bar, 10.5, 14)));
-    ctx.cam.x = Math.sin(t * 0.1) * 0.2; ctx.cam.y = -0.3 + Math.sin(elev) * dist; ctx.cam.z = Math.cos(elev) * dist;
-    ctx.cam.lx = 0; ctx.cam.ly = -0.3; ctx.cam.lz = 0;
+    // La testa avanza di un anno alla volta, da sinistra; l'ultimo quarto di scena il quadro e' pieno.
+    const head = (NY - 1) * ramp(bar, 0.5, 11);
+    const done = ramp(bar, 11, 11.8);
+    const beat = 1 + 0.3 * kick;
+
+    // Colonne: ognuna cresce mentre la testa le passa sopra, poi resta. Piu' caldo, piu' luce.
+    for (let k = 0; k < N_BAR; k++) {
+      const i = barI[k];
+      const grow = head - i + 0.5;
+      if (grow <= 0 || barU[k] > grow * 1.6) { P.size[k] = 0; continue; }
+      const warm = rows[i].temp / T_MAX;
+      const fresh = grow < 2 ? 1 - grow / 2 : 0;                  // appena nata: piu' accesa
+      const wave = done > 0 ? 0.85 + 0.15 * Math.sin(i * 0.32 - t * 2.2) : 1;
+      let b = (0.26 + 0.36 * warm + 0.45 * fresh * (1 - done)) * beat * wave;
+      if (barTop[k]) b += 0.35 + 0.25 * kick;
+      paint(P, k, RR * b, RG * b, RB * b, 0.02);
+    }
+
+    // Linea, con la testa piu' accesa.
+    const bLine = 0.55 + 0.2 * kick + 0.15 * done;
+    for (let k = 0; k < N_LINE; k++) {
+      const i = I_LINE + k;
+      const gap = head - lineF[k];
+      if (gap < 0) { P.size[i] = 0; continue; }
+      const tip = gap < 2.5 && done < 1 ? (1 - gap / 2.5) * (1 - gap / 2.5) * (1 - done) : 0;
+      const b = bLine + 0.6 * tip;
+      paint(P, i, WR * b, WG * b, WB * b, 0.022 + 0.014 * tip);
+    }
+
+    const show = ramp(bar, 0.2, 1);
+    for (let k = 0; k < GRID.length * N_GRID; k++) paint(P, I_GRID + k, WR * 0.16 * show, WG * 0.16 * show, WB * 0.16 * show, k % 3 === 0 ? 0.013 : 0);
+    for (let k = 0; k < N_BASE; k++) paint(P, I_BASE + k, WR * 0.3 * show, WG * 0.3 * show, WB * 0.3 * show, 0.014);
+    dust(ctx, I_DUST, I_DUST + N_DUST);
+
+    ctx.cam.x = Math.sin(t * 0.12) * 0.14; ctx.cam.y = 0.2; ctx.cam.z = 7.3;
+    ctx.cam.lx = 0; ctx.cam.ly = 0.2; ctx.cam.lz = 0;
     ctx.trail = 0.8;
 
-    const f = Math.min(YEARS - 1, drawn * YEARS);
-    const yi = Math.floor(f);
-    const ppm = lerp(KEELING_ANNUAL[yi][1], KEELING_ANNUAL[Math.min(YEARS - 1, yi + 1)][1], f - yi);
-    ctx.readout = `${KEELING_ANNUAL[yi][0]} · ${Math.round(ppm)} ppm`;
+    // Legenda, scala dei gradi a sinistra, anni sotto, ppm scritti sulla linea.
+    ctx.labels.push({ x: X0, y: yT(T_MAX) + 0.42, text: '━ CO₂ nell’aria (ppm)', align: 'left', alpha: show });
+    ctx.labels.push({ x: X0, y: yT(T_MAX) + 0.2, text: '▮ temperatura globale (°C)', align: 'left', alpha: show, red: true });
+    for (const g of GRID) ctx.labels.push({ x: X0, y: yT(g) + 0.09, text: `+${fmtIt(g, 1)} °C`, align: 'left', alpha: show * 0.9, red: true });
+    for (const [yr, i] of TICKS) {
+      const a = ramp(head, i - 1, i + 1);
+      ctx.labels.push({ x: xOf(i), y: YB - 0.17, text: String(yr), alpha: a });
+      ctx.labels.push({ x: xOf(i), y: yC(rows[i].ppm) + 0.3, text: `${Math.round(rows[i].ppm)} ppm`, alpha: a * ramp(head, i + 1, i + 3) });
+    }
+    const hi = Math.min(NY - 1, Math.round(head));
+    ctx.readout = bar < 0.5 ? '' : `${rows[hi].yr} · ${Math.round(rows[hi].ppm)} ppm · ${signed(rows[hi].temp)} °C`;
   };
 }
 
@@ -446,15 +491,36 @@ function anomaly(o, s, facing, nr, ng, nb, hotGain) {
 }
 
 // ── 3 · L'aria ───────────────────────────────────────────────────────────────
-// Anomalia della temperatura dell'aria (ERA5), agosto 1993 → 2025. L'anello e' il termometro:
-// il giro completo vale 1,5 °C.
+// Anomalia della temperatura dell'aria (ERA5), agosto 1993 → 2025, sul globo. Sotto, il grafico
+// che avanza con lui: una colonna per anno (media globale NOAAGlobalTemp), quella dell'anno in
+// corso accesa e con il suo valore scritto sopra; in alto la riga del limite di 1,5 °C.
 function makeAir(g) {
-  let peak = 0;
+  const Y0 = 1993, Y1 = 2025, NY = Y1 - Y0 + 1;
+  const X0 = -3.2, X1 = 3.2, YB = -2.55, SY = 1.1 / 1.5;
+  const temps = new Map(TEMP_ANNUAL);
+  const tempOf = (i) => temps.get(Y0 + i) ?? tempAt(Y0 + i);
+  const xOf = (i) => X0 + ((i + 0.5) / NY) * (X1 - X0);
+  const yT = (temp) => YB + temp * SY;
+  let record = 0;
+  for (let i = 1; i < NY; i++) if (tempOf(i) > tempOf(record)) record = i;
+
+  const COLS = 5, COL_P = 0.027, ROW_P = 0.027;
+  const bars = [];
+  for (let i = 0; i < NY; i++) {
+    const nRows = Math.max(1, Math.round((yT(tempOf(i)) - YB) / ROW_P));
+    for (let q = 0; q < nRows; q++) for (let c = 0; c < COLS; c++) {
+      bars.push([xOf(i) + (c - (COLS - 1) / 2) * COL_P, YB + (q + 0.5) * ROW_P, i, (q + 1) / nRows, q === nRows - 1 ? 1 : 0]);
+    }
+  }
+  const N_BAR = bars.length, N_LIM = 420, N_BASE = 420;
+  const I_BAR = I_RING, I_LIM = I_BAR + N_BAR, I_BASE = I_LIM + N_LIM, I_DUST = I_BASE + N_BASE;
+  const TICKS = [1993, 2000, 2010, 2020, 2025];
+
   return function fill(ctx) {
-    const { bar, spin, kick, n } = ctx;
+    const { P, bar, spin, t, kick, n } = ctx;
     g.prepare();
     g.setYaw(spin);
-    const year = 1993 + 32 * ramp(bar, 0.8, 11.5);
+    const year = Y0 + (Y1 - Y0) * ramp(bar, 0.8, 11.5);
     const fr = g.bracket(g.air, year);
     const land = g.land;
     const o = g.o;
@@ -466,24 +532,54 @@ function makeAir(g) {
       anomaly(o, fr.a[i] + (fr.b[i] - fr.a[i]) * fr.mix, facing, WR * base, WG * base, WB * base, hot);
     });
 
-    const temp = tempAt(year);
-    const frac = temp / 1.5;
-    if (bar < 1) peak = 0;
-    peak = Math.max(peak, frac);
-    const show = ramp(bar, 0.5, 1.5);
-    const bLit = (0.5 + 0.25 * kick) * show;
-    g.ring(ctx, (f) => {
-      const lit = f < frac;
-      const isPeak = f >= peak - 0.004 && f <= peak + 0.004;
-      const b = lit ? bLit : isPeak ? 1.1 * show : 0.13 * show;
-      if (lit || isPeak) { o.r = RR * b; o.g = RG * b; o.b = RB * b; } else { o.r = WR * b; o.g = WG * b; o.b = WB * b; }
-      o.s = lit ? 0.03 : 0.016;
-    });
-    dust(ctx, I_TRACE, n);
+    if (ctx.fresh) {
+      for (let k = 0; k < N_BAR; k++) put(P, I_BAR + k, bars[k][0], bars[k][1], 0, 0, 0, 0, 0);
+      for (let k = 0; k < N_LIM; k++) put(P, I_LIM + k, X0 + (k / (N_LIM - 1)) * (X1 - X0), yT(1.5), 0, 0, 0, 0, 0);
+      for (let k = 0; k < N_BASE; k++) put(P, I_BASE + k, X0 + (k / (N_BASE - 1)) * (X1 - X0), YB - 0.025, 0, 0, 0, 0, 0);
+    }
 
+    // Colonne: gli anni passati restano accesi, quello in corso e' il piu' luminoso e cresce
+    // mentre l'anno scorre; quelli a venire non ci sono ancora.
+    const show = ramp(bar, 0.3, 1.2);
+    const head = year - Y0;
+    const cur = Math.min(NY - 1, Math.floor(head + 1e-6));
+    const done = ramp(bar, 11.5, 12.3);
+    for (let k = 0; k < N_BAR; k++) {
+      const v = bars[k];
+      const i = v[2];
+      const idx = I_BAR + k;
+      if (i > cur || show <= 0) { P.size[idx] = 0; continue; }
+      const isCur = i === cur && done < 1;
+      if (isCur && i > 0 && v[3] > (head - cur) * 3 + 0.08) { P.size[idx] = 0; continue; }
+      let b = isCur ? 0.8 + 0.45 * kick : 0.36 + 0.12 * kick;
+      if (i === record && done > 0) b = lerp(b, 0.85 + 0.4 * kick, done);
+      if (v[4]) b += 0.3;
+      b *= show;
+      paint(P, idx, RR * b, RG * b, RB * b, isCur ? 0.026 : 0.021);
+    }
+    // Limite di 1,5 °C: tratteggiato; linea di base continua.
+    const bLim = (0.34 + 0.2 * kick) * show;
+    for (let k = 0; k < N_LIM; k++) paint(P, I_LIM + k, WR * bLim, WG * bLim, WB * bLim, (k >> 2) % 2 === 0 ? 0.016 : 0);
+    for (let k = 0; k < N_BASE; k++) paint(P, I_BASE + k, WR * 0.3 * show, WG * 0.3 * show, WB * 0.3 * show, 0.014);
+    dust(ctx, I_DUST, n);
+
+    // La camera arretra e scende un poco: il mondo sopra, il grafico sotto.
+    ctx.cam.x = 0; ctx.cam.y = -0.4; ctx.cam.z = 7.9;
+    ctx.cam.lx = 0; ctx.cam.ly = -0.4; ctx.cam.lz = 0;
     ctx.trail = 0.62;
-    g.ringLabel(ctx, 0, '1,5 °C', show);
-    ctx.readout = `${Math.floor(year)} · +${fmtIt(temp, 2)} °C`;
+
+    ctx.labels.push({ x: X0, y: yT(1.5) + 0.09, text: 'limite 1,5 °C', align: 'left', alpha: show });
+    for (const yr of TICKS) ctx.labels.push({ x: xOf(yr - Y0), y: YB - 0.16, text: String(yr), alpha: show * (yr - Y0 <= cur ? 1 : 0.45) });
+    // Il valore dell'anno in corso sta sopra la sua colonna; a serie finita passa all'anno record.
+    const at = done >= 0.5 ? record : cur;
+    const x = xOf(at);
+    ctx.labels.push({
+      // se la colonna arriva a ridosso della riga del limite, il valore le sta sopra, non in mezzo
+      x, y: yT(tempOf(at)) > yT(1.5) - 0.34 ? yT(1.5) + 0.2 : yT(tempOf(at)) + 0.17, red: true, big: true, alpha: show,
+      text: `${done >= 0.5 ? 'record ' : ''}${Y0 + at} · +${fmtIt(tempOf(at), 2)} °C`,
+      align: x < X0 + 0.9 ? 'left' : x > X1 - 0.9 ? 'right' : 'center',
+    });
+    ctx.readout = '';
   };
 }
 
@@ -799,7 +895,7 @@ export function buildScenes(atlas) {
   const globe = makeGlobe(atlas);
   return [
     { id: 'ice', fill: makeIce() },
-    { id: 'keeling', fill: makeKeeling() },
+    { id: 'pair', fill: makePair() },
     { id: 'air', fill: makeAir(globe) },
     { id: 'ocean', fill: makeOcean(globe, atlas) },
     { id: 'flow', fill: makeFlow() },

@@ -64,7 +64,7 @@ function renderLabels(list) {
     const el = document.createElement('span');
     el.className = 'lbl';
     labelHost.appendChild(el);
-    labelPool.push({ el, text: '', red: false });
+    labelPool.push({ el, text: '', red: false, big: false });
   }
   for (let i = 0; i < labelPool.length; i++) {
     const slot = labelPool[i];
@@ -72,6 +72,7 @@ function renderLabels(list) {
     if (!l) { slot.el.style.opacity = '0'; continue; }
     if (slot.text !== l.text) { slot.el.textContent = l.text; slot.text = l.text; }
     if (slot.red !== l.red) { slot.el.classList.toggle('is-red', l.red); slot.red = l.red; }
+    if (slot.big !== l.big) { slot.el.classList.toggle('is-big', l.big); slot.big = l.big; }
     slot.el.style.opacity = l.alpha.toFixed(2);
     slot.el.style.transform = `translate(${l.x.toFixed(1)}px, ${l.y.toFixed(1)}px) translate(${ANCHOR[l.align]}, -50%)`;
   }

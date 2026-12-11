@@ -110,7 +110,13 @@ export const FINAL_FRAG = /* glsl */ `
     vec2 cell = floor(frag / cellPx);
     vec2 cuv = fract(frag / cellPx);
     vec2 suv = (cell + 0.5) * cellPx / uResolution;
-    vec3 src = lit(suv);
+    // Quattro letture per cella, non una al centro: una figura fatta di file di punti (le colonne
+    // di un grafico) altrimenti batte con la griglia delle celle ed esce a chiazze.
+    vec2 q = 0.25 * cellPx / uResolution;
+    vec3 src = (texture2D(uBase, suv + vec2(q.x, q.y)).rgb + texture2D(uBase, suv + vec2(-q.x, q.y)).rgb
+              + texture2D(uBase, suv + vec2(q.x, -q.y)).rgb + texture2D(uBase, suv - vec2(q.x, q.y)).rgb) * 0.25
+      + texture2D(uGlowA, suv).rgb * 0.75
+      + texture2D(uGlowB, suv).rgb * (0.85 + 0.25 * uPulse);
     float lum = clamp(max(src.r, max(src.g, src.b)), 0.0, 1.5);
     vec3 glow = texture2D(uGlowB, uv).rgb * 0.35;
     if (ascii < 0.5) {
