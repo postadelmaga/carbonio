@@ -1,0 +1,6 @@
+Archivo — Copyright 2012 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo)
+IBM Plex Mono — Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+
+Entrambi sotto SIL Open Font License 1.1: https://openfontlicense.org
+Sottoinsiemi latini (woff2) come distribuiti da Google Fonts, copiati qui perché
+lo show funzioni anche in una sala senza rete.

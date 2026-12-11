@@ -1,0 +1,810 @@
+// Le 8 scene dello show. Ogni scena e' una funzione fill(ctx) che a ogni fotogramma
+// scrive posizione, colore e misura dei punti (ctx.P), dichiara la camera, il contatore
+// (ctx.readout) e le poche etichette ancorate alla figura (ctx.labels).
+//
+// Spazio: la camera guarda da z ≈ 7,2; il quadro utile va da x −3,9 a 3,9 e da y −1,6 a 2,2.
+// Sotto y −1,6 resta libera la fascia delle didascalie.
+//
+// Costo: 40 mila punti a 60 fotogrammi al secondo si scrivono in JavaScript, quindi cio' che
+// non cambia si scrive una volta sola, al primo fotogramma della scena (ctx.fresh), e nel
+// ciclo restano solo somme e prodotti: niente pow, exp o seni per punto.
+
+import {
+  ICE_CORES, KEELING_ANNUAL, TEMP_ANNUAL, EMITTERS, CARBON_BUDGET, ENERGY_BUDGET,
+  BUDGET_15, LIGHT, LIVE_STATE, fmtIt,
+} from './data.js';
+import { gridIndex } from './atlas-data.js';
+
+const TAU = Math.PI * 2;
+const [WR, WG, WB] = LIGHT.white;
+const [RR, RG, RB] = LIGHT.red;
+const [IR, IG, IB] = LIGHT.ice;
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const ramp = (x, a, b) => clamp01((x - a) / (b - a));
+const smooth = (x) => { const k = clamp01(x); return k * k * (3 - 2 * k); };
+const lerp = (a, b, k) => a + (b - a) * k;
+const thousands = (n) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+
+function put(P, i, x, y, z, r, g, b, s) {
+  const j = i * 3;
+  P.pos[j] = x; P.pos[j + 1] = y; P.pos[j + 2] = z;
+  P.col[j] = r; P.col[j + 1] = g; P.col[j + 2] = b;
+  P.size[i] = s;
+}
+
+// Solo luce: la posizione resta quella scritta all'ingresso in scena.
+function paint(P, i, r, g, b, s) {
+  const j = i * 3;
+  P.col[j] = r; P.col[j + 1] = g; P.col[j + 2] = b;
+  P.size[i] = s;
+}
+
+// Pulviscolo: i punti che la scena non usa restano una polvere rada e ferma, uguale in tutte
+// le scene, cosi' il fondo non salta mai. Si scrive una volta, all'ingresso.
+function dust(ctx, from, to) {
+  if (!ctx.fresh) return;
+  const { P, r1, r2, r3 } = ctx;
+  for (let i = from; i < to; i++) {
+    const lit = i % 5 === 0;
+    const b = lit ? 0.05 + 0.15 * r3[i] : 0;
+    put(P, i, (r1[i] - 0.5) * 14, (r2[i] - 0.5) * 8, -6 + r3[i] * 5, WR * b, WG * b, WB * b, lit ? 0.02 + 0.02 * r3[i] : 0);
+  }
+}
+
+function tempAt(year) {
+  const first = TEMP_ANNUAL[0][0];
+  const last = TEMP_ANNUAL.length - 1;
+  const f = Math.max(0, Math.min(last, year - first));
+  const i0 = Math.floor(f);
+  const i1 = Math.min(last, i0 + 1);
+  return lerp(TEMP_ANNUAL[i0][1], TEMP_ANNUAL[i1][1], f - i0);
+}
+
+// ── 1 · 800.000 anni ─────────────────────────────────────────────────────────
+// Una linea di luce scorre da sinistra: la CO₂ nelle carote di ghiaccio. Per 800 mila anni
+// resta sotto la riga dei 300 ppm; all'ultimo istante parte in verticale, rossa.
+function makeIce() {
+  const X0 = -3.75, XW = 7.5, YB = -1.3;
+  const YR0 = ICE_CORES[0][0], YR1 = 2025;
+  const xOf = (yr) => X0 + ((yr - YR0) / (YR1 - YR0)) * XW;
+  // Scala lineare unica: 170–300 ppm riempie il quadro, e i 427 di oggi ne escono dall'alto.
+  const yOf = (ppm) => YB + ((ppm - 170) / 130) * 2.2;
+  const pre = ICE_CORES.filter(([yr]) => yr <= 1850);
+  const PRE_PPM = pre[pre.length - 1][1];
+  const Y300 = yOf(300);
+
+  // Tabella ppm(x) della curva preindustriale. Interpolazione cubica monotona (Fritsch–Carlson):
+  // passa per ogni misura e non la scavalca mai, quindi non inventa picchi sopra i 300.
+  const TAB = 1024;
+  const tab = new Float32Array(TAB);
+  {
+    const m = pre.length;
+    const d = new Float64Array(m - 1), tg = new Float64Array(m);
+    for (let k = 0; k < m - 1; k++) d[k] = (pre[k + 1][1] - pre[k][1]) / (pre[k + 1][0] - pre[k][0]);
+    tg[0] = d[0]; tg[m - 1] = d[m - 2];
+    for (let k = 1; k < m - 1; k++) tg[k] = d[k - 1] * d[k] <= 0 ? 0 : (d[k - 1] + d[k]) / 2;
+    for (let k = 0; k < m - 1; k++) {
+      if (d[k] === 0) { tg[k] = 0; tg[k + 1] = 0; continue; }
+      const a = tg[k] / d[k], b = tg[k + 1] / d[k], h = a * a + b * b;
+      if (h > 9) { const q = 3 / Math.sqrt(h); tg[k] = q * a * d[k]; tg[k + 1] = q * b * d[k]; }
+    }
+    for (let k = 0, s = 0; k < TAB; k++) {
+      const yr = YR0 + (k / (TAB - 1)) * (1850 - YR0);
+      while (s < m - 2 && pre[s + 1][0] < yr) s++;
+      const h = pre[s + 1][0] - pre[s][0];
+      const u = clamp01((yr - pre[s][0]) / h);
+      const u2 = u * u, u3 = u2 * u;
+      tab[k] = (2 * u3 - 3 * u2 + 1) * pre[s][1] + (u3 - 2 * u2 + u) * h * tg[s]
+        + (-2 * u3 + 3 * u2) * pre[s + 1][1] + (u3 - u2) * h * tg[s + 1];
+    }
+  }
+  const XE = xOf(1850);
+  const ppmAtX = (x) => tab[Math.round(clamp01((x - X0) / (XE - X0)) * (TAB - 1))];
+
+  const N_LINE = 9000, N_SPIKE = 2600, N_SPARK = 400, N_CURT = 20000, N_CEIL = 800;
+  const I_SPIKE = N_LINE, I_CURT = I_SPIKE + N_SPIKE, I_CEIL = I_CURT + N_CURT, I_DUST = I_CEIL + N_CEIL;
+
+  // Linea: punti distribuiti per lunghezza d'arco.
+  const lineX = new Float32Array(N_LINE), lineY = new Float32Array(N_LINE);
+  {
+    const acc = new Float32Array(TAB);
+    const dx = (XE - X0) / (TAB - 1);
+    for (let k = 1; k < TAB; k++) acc[k] = acc[k - 1] + Math.hypot(dx, yOf(tab[k]) - yOf(tab[k - 1]));
+    for (let i = 0, k = 0; i < N_LINE; i++) {
+      const dd = (i / (N_LINE - 1)) * acc[TAB - 1];
+      while (k < TAB - 2 && acc[k + 1] < dd) k++;
+      const f = clamp01((dd - acc[k]) / (acc[k + 1] - acc[k] || 1));
+      lineX[i] = X0 + ((k + f) / (TAB - 1)) * (XE - X0);
+      lineY[i] = yOf(lerp(tab[k], tab[k + 1], f));
+    }
+  }
+
+  // Tenda sotto la curva: colonne di LED, come uno spettro. Posizioni e luce di base fisse.
+  const COL_PITCH = 0.026, ROW_PITCH = 0.032;
+  const N_COLS = Math.ceil((XE - X0) / COL_PITCH) + 1;
+  const curtX = new Float32Array(N_CURT), curtY = new Float32Array(N_CURT), curtB = new Float32Array(N_CURT);
+  const curtCol = new Uint16Array(N_CURT);
+  const wave = new Float32Array(N_COLS);
+  let built = false;
+  const build = (r1, r2) => {
+    for (let k = 0; k < N_CURT; k++) {
+      const c = Math.round((r1[I_CURT + k] * (XE - X0)) / COL_PITCH);
+      const x = X0 + c * COL_PITCH;
+      const top = yOf(ppmAtX(x));
+      const f = 1 - r2[I_CURT + k] * r2[I_CURT + k];
+      curtCol[k] = c;
+      curtX[k] = x;
+      curtY[k] = Math.min(Math.round((YB + (top - YB) * f) / ROW_PITCH) * ROW_PITCH, top - 0.03);
+      curtB[k] = 0.05 + 0.34 * f * f * f;
+    }
+    built = true;
+  };
+
+  const ySpike0 = yOf(PRE_PPM);
+
+  return function fill(ctx) {
+    const { P, r1, r2, r3, bar, t, kick, n } = ctx;
+    if (!built) build(r1, r2);
+    const ySpike1 = yOf(LIVE_STATE.co2Ppm);
+    const reveal = X0 + (XE - X0) * smooth(ramp(bar, 0.5, 9.2));
+    const spike = 1 - Math.pow(1 - ramp(bar, 10, 11.6), 3);
+    const after = ramp(bar, 10, 11);
+
+    if (ctx.fresh) {
+      for (let k = 0; k < N_LINE; k++) put(P, k, lineX[k], lineY[k], 0, 0, 0, 0, 0);
+      for (let k = 0; k < N_SPIKE - N_SPARK; k++) {
+        const i = I_SPIKE + k;
+        put(P, i, XE + (r2[i] - 0.5) * 0.03, lerp(ySpike0, ySpike1, k / N_SPIKE), 0, 0, 0, 0, 0);
+      }
+      for (let k = 0; k < N_CURT; k++) put(P, I_CURT + k, curtX[k], curtY[k], 0, 0, 0, 0, 0);
+      for (let k = 0; k < N_CEIL; k++) put(P, I_CEIL + k, -3.95 + (k / (N_CEIL - 1)) * 7.9, Y300, 0, 0, 0, 0, 0);
+    }
+
+    // Linea, con la testa della scansione piu' accesa.
+    const dimLine = 1 - 0.35 * after;
+    const base = (0.62 + 0.18 * kick) * dimLine;
+    for (let k = 0; k < N_LINE; k++) {
+      const x = lineX[k];
+      if (x > reveal) { P.size[k] = 0; continue; }
+      const gap = reveal - x;
+      const head = gap < 0.35 && after < 1 ? (1 - gap / 0.35) * (1 - gap / 0.35) * (1 - after) : 0;
+      const b = base + 0.45 * head;
+      paint(P, k, WR * b, WG * b, WB * b, 0.024 + 0.012 * head);
+    }
+
+    // Punta rossa. Poca luce per punto: sono fitti e si sommano.
+    const nBody = N_SPIKE - N_SPARK;
+    for (let k = 0; k < nBody; k++) {
+      const i = I_SPIKE + k;
+      const u = k / N_SPIKE;
+      if (spike <= 0 || u > spike) { P.size[i] = 0; continue; }
+      const gap = (spike - u) * 12;
+      const tip = gap < 1 ? (1 - gap) * (1 - gap) : 0;
+      const b = 0.5 + 0.35 * kick + 1.4 * tip;
+      paint(P, i, RR * b, RG * b, RB * b, 0.036 + 0.03 * tip);
+    }
+    // Scintille che salgono dalla punta.
+    for (let k = nBody; k < N_SPIKE; k++) {
+      const i = I_SPIKE + k;
+      const life = (t * 0.35 + r1[i]) % 1;
+      const b = spike >= 0.98 ? (1 - life) * 0.8 : 0;
+      put(P, i, XE + (r2[i] - 0.5) * 0.45 * life, ySpike1 + life * 0.42, (r3[i] - 0.5) * 0.3,
+        RR * b, RG * b, RB * b, b > 0 ? 0.022 : 0);
+    }
+
+    // Tenda: un'onda lenta per colonna, il colpo di cassa la fa vibrare.
+    for (let c = 0; c < N_COLS; c++) wave[c] = (0.65 + 0.35 * Math.sin(c * COL_PITCH * 2.6 - t * 1.4)) * (1 - 0.3 * after);
+    const beat = 0.5 * kick;
+    for (let k = 0; k < N_CURT; k++) {
+      const i = I_CURT + k;
+      if (curtX[k] > reveal) { P.size[i] = 0; continue; }
+      const b = curtB[k] * wave[curtCol[k]] * (1 + beat * r3[i]);
+      paint(P, i, IR * b, IG * b, IB * b, 0.02);
+    }
+
+    // Riga dei 300 ppm: si accende con la scansione, lampeggia quando la curva la sfonda.
+    const flash = bar > 9.6 ? Math.exp(-(bar - 9.6) * 1.2) : 0;
+    const bCeil = 0.2 + 0.8 * flash;
+    for (let k = 0; k < N_CEIL; k++) {
+      const i = I_CEIL + k;
+      const on = P.pos[i * 3] < reveal + 0.2 || bar > 9.2;
+      paint(P, i, WR * bCeil, WG * bCeil, WB * bCeil, on ? 0.015 : 0);
+    }
+    dust(ctx, I_DUST, n);
+
+    // Finche' la curva resta sotto i 300 ppm riempie il quadro; quando parte la punta
+    // la camera arretra e sale: la scala di prima non basta piu'.
+    const back = smooth(ramp(bar, 9.8, 11.4));
+    ctx.cam.x = lerp(Math.sin(t * 0.12) * 0.12, 0.9, back); ctx.cam.lx = lerp(0, 0.9, back);
+    ctx.cam.y = lerp(0.1, 0.78, back); ctx.cam.ly = lerp(0.1, 0.78, back);
+    ctx.cam.z = lerp(7.2, 9.4, back);
+    ctx.trail = 0.86;
+
+    if (bar > 2) ctx.labels.push({ x: X0, y: Y300 + 0.1, text: '300 ppm', align: 'left', alpha: ramp(bar, 2, 3) });
+    if (bar < 0.5) ctx.readout = '';
+    else if (bar < 9.2) {
+      const yr = YR0 + ((reveal - X0) / (XE - X0)) * (1850 - YR0);
+      ctx.readout = `${thousands(Math.round(-yr / 1000) * 1000)} anni fa · ${Math.round(ppmAtX(reveal))} ppm`;
+    } else {
+      const yr = Math.round(lerp(1850, LIVE_STATE.co2Year, spike));
+      ctx.readout = `${yr} · ${Math.round(lerp(PRE_PPM, LIVE_STATE.co2Ppm, spike))} ppm`;
+    }
+  };
+}
+
+// ── 2 · Il respiro ───────────────────────────────────────────────────────────
+// La curva di Mauna Loa avvolta come il solco di un disco: un giro = un anno, il raggio
+// e' la CO₂. Il solco si allarga sempre piu' in fretta. Gira a tempo.
+function makeKeeling() {
+  const N_SP = 30000;
+  const YEARS = KEELING_ANNUAL.length;
+  const R_IN = 0.45, R_OUT = 2.45, PPM0 = 312, PPM1 = 431;
+  const rad = new Float32Array(N_SP), ca = new Float32Array(N_SP), sa = new Float32Array(N_SP);
+  const hgt = new Float32Array(N_SP), age = new Float32Array(N_SP);
+  const cr0 = new Float32Array(N_SP), cg0 = new Float32Array(N_SP), cb0 = new Float32Array(N_SP);
+  for (let k = 0; k < N_SP; k++) {
+    const f = (k / N_SP) * YEARS;
+    const yi = Math.min(YEARS - 1, Math.floor(f));
+    const fr = f - yi;
+    const base = KEELING_ANNUAL[yi][1];
+    const next = yi < YEARS - 1 ? KEELING_ANNUAL[yi + 1][1] : base + 2.6;
+    const amp = 2.65 + 0.01 * yi;
+    // Ciclo stagionale: massimo a maggio, minimo a fine settembre.
+    const ppm = lerp(base, next, fr) + amp * Math.cos((TAU * (fr * 12 + 0.5 - 5.2)) / 12);
+    rad[k] = R_IN + ((ppm - PPM0) / (PPM1 - PPM0)) * (R_OUT - R_IN);
+    ca[k] = Math.cos(fr * TAU);
+    sa[k] = Math.sin(fr * TAU);
+    hgt[k] = (f / YEARS - 0.5) * 0.8;
+    age[k] = f / YEARS;
+    // Bianco finche' la crescita e' lenta, rosso negli ultimi decenni.
+    const hot = smooth(ramp(age[k], 0.35, 1));
+    cr0[k] = lerp(WR, RR, hot); cg0[k] = lerp(WG, RG, hot); cb0[k] = lerp(WB, RB, hot);
+  }
+  // Onda che corre dal centro al bordo a disco finito: sin⁶ in tabella.
+  const LUT = 256;
+  const pulse = new Float32Array(LUT);
+  for (let q = 0; q < LUT; q++) pulse[q] = Math.pow(Math.max(0, Math.sin((q / LUT) * TAU)), 6);
+
+  return function fill(ctx) {
+    const { P, bar, spin, t, kick, half, n } = ctx;
+    const drawn = Math.pow(ramp(bar, 0.3, 11), 1.25);
+    const head = drawn * N_SP;
+    const done = ramp(bar, 11, 12);
+    const rot = spin * (TAU / 2);
+    const breath = 1 + 0.018 * half;
+    const cr = Math.cos(rot) * breath, sr = Math.sin(rot) * breath;
+    const steady = 0.3 + 0.25 * done + 0.12 * kick;
+    const phase = (bar - 11) * 2.4;
+
+    for (let k = 0; k < N_SP; k++) {
+      if (k > head) { put(P, k, 0, hgt[k], 0, 0, 0, 0, 0); continue; }
+      const behind = (head - k) / N_SP;
+      // I solchi interni sono fitti e si sommano: meno luce e punti piu' piccoli al centro.
+      const sparse = 0.45 + 0.55 * age[k];
+      let b = steady * sparse;
+      let s = 0.013 + 0.015 * age[k];
+      if (done < 1) {
+        // Scia dietro la testa: l'ultimo decimo del solco e' piu' acceso, la punta molto di piu'.
+        if (behind < 0.05) { const q = 1 - behind * 20; b += 0.3 * q * q * (1 - done) * sparse; }
+        if (behind < 0.004) { const q = 1 - behind * 250; b += 0.9 * q * (1 - done); s += 0.025 * q; }
+      }
+      if (done > 0) {
+        const ph = (age[k] * 10 - phase) / TAU;
+        b += 0.9 * done * pulse[((ph - Math.floor(ph)) * LUT) | 0];
+      }
+      const r = rad[k];
+      put(P, k, (ca[k] * cr - sa[k] * sr) * r, hgt[k], (sa[k] * cr + ca[k] * sr) * r, cr0[k] * b, cg0[k] * b, cb0[k] * b, s);
+    }
+    dust(ctx, N_SP, n);
+
+    // La camera sta vicina finche' il disco e' piccolo e arretra mentre cresce; a disco finito
+    // sale per guardarlo piu' dall'alto.
+    const grow = ramp(rad[Math.min(N_SP - 1, head | 0)], R_IN, R_OUT);
+    const dist = lerp(3.8, 7.7, Math.pow(grow, 0.8));
+    const elev = lerp(0.5, 0.78, smooth(ramp(bar, 10.5, 14)));
+    ctx.cam.x = Math.sin(t * 0.1) * 0.2; ctx.cam.y = -0.3 + Math.sin(elev) * dist; ctx.cam.z = Math.cos(elev) * dist;
+    ctx.cam.lx = 0; ctx.cam.ly = -0.3; ctx.cam.lz = 0;
+    ctx.trail = 0.8;
+
+    const f = Math.min(YEARS - 1, drawn * YEARS);
+    const yi = Math.floor(f);
+    const ppm = lerp(KEELING_ANNUAL[yi][1], KEELING_ANNUAL[Math.min(YEARS - 1, yi + 1)][1], f - yi);
+    ctx.readout = `${KEELING_ANNUAL[yi][0]} · ${Math.round(ppm)} ppm`;
+  };
+}
+
+// ── Globo di punti (scene 3, 4, 8) ───────────────────────────────────────────
+// 30 mila LED su una sfera di Fibonacci; ognuno legge il suo dato dalle griglie Copernicus.
+// Attorno, un anello che fa da strumento: e' il numero della scena, disegnato.
+const N_GLOBE = 30000, N_RING = 2400, N_TRACE = 6000;
+const I_RING = N_GLOBE, I_TRACE = N_GLOBE + N_RING;
+const GLOBE_R = 1.5, GLOBE_Y = 0.33, RING_R = 1.9, TILT = 0.34;
+const LIMB0 = 0.2, LIMB1 = 0.42;   // sotto LIMB0 il punto e' oltre il bordo visibile
+
+function makeGlobe(atlas) {
+  const ux = new Float32Array(N_GLOBE), uy = new Float32Array(N_GLOBE), uz = new Float32Array(N_GLOBE);
+  const lon = new Float32Array(N_GLOBE), lat = new Float32Array(N_GLOBE);
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < N_GLOBE; i++) {
+    const y = 1 - (2 * (i + 0.5)) / N_GLOBE;
+    const r = Math.sqrt(1 - y * y);
+    const th = i * golden;
+    // lon 0° guarda +Z, est verso +X, nord verso +Y
+    ux[i] = Math.sin(th) * r; uy[i] = y; uz[i] = Math.cos(th) * r;
+    lon[i] = (Math.atan2(ux[i], uz[i]) * 180) / Math.PI;
+    lat[i] = (Math.asin(y) * 180) / Math.PI;
+  }
+  const cosT = Math.cos(TILT), sinT = Math.sin(TILT);
+
+  const g = { land: null, air: null, sea: null, seaMask: null, nx: 0, ny: 0, nz: 0, cy: 1, sy: 0 };
+
+  // Tabelle per punto, costruite una volta sola quando l'atlante e' arrivato. Ogni mappa diventa
+  // una "forza" con segno in −1..1 (la curva di contrasto e' gia' applicata: nel ciclo si interpola).
+  g.prepare = () => {
+    if (g.land || !atlas.ready) return;
+    const land = new Uint8Array(N_GLOBE);
+    if (atlas.land) for (let i = 0; i < N_GLOBE; i++) land[i] = atlas.land.v[gridIndex(atlas.land, lon[i], lat[i])] > 110 ? 1 : 0;
+    const table = (frames, full, gamma) => frames.map((f) => {
+      const v = new Float32Array(N_GLOBE);
+      for (let i = 0; i < N_GLOBE; i++) {
+        const a = f.v[gridIndex(f, lon[i], lat[i])];
+        v[i] = a !== a ? 0 : Math.sign(a) * Math.pow(Math.min(1, Math.abs(a) / full), gamma);
+      }
+      return { year: f.year, v };
+    });
+    g.air = table(atlas.t2m, 3.5, 0.7);
+    g.sea = table(atlas.sst, 2.6, 0.75);
+    if (atlas.sst.length) {
+      const f = atlas.sst[0];
+      g.seaMask = new Uint8Array(N_GLOBE);
+      for (let i = 0; i < N_GLOBE; i++) { const a = f.v[gridIndex(f, lon[i], lat[i])]; g.seaMask[i] = a === a ? 1 : 0; }
+    }
+    g.land = land;
+  };
+
+  g.setYaw = (spin) => {
+    const yaw = spin * (TAU / 16) + 0.4;
+    g.cy = Math.cos(yaw); g.sy = Math.sin(yaw);
+  };
+
+  // Ruota un punto unitario; restituisce quanto guarda la camera (0 = oltre il bordo) e
+  // lascia la normale ruotata in g.nx/ny/nz.
+  g.turn = (x0, y0, z0) => {
+    const x1 = x0 * g.cy + z0 * g.sy;
+    const z1 = -x0 * g.sy + z0 * g.cy;
+    g.nx = x1; g.ny = y0 * cosT - z1 * sinT; g.nz = y0 * sinT + z1 * cosT;
+    return g.nz <= LIMB0 ? 0 : g.nz >= LIMB1 ? 1 : smooth((g.nz - LIMB0) / (LIMB1 - LIMB0));
+  };
+
+  // Scrive la sfera: per ogni punto visibile chiama shade(i, facing), che lascia colore e
+  // misura in g.o; i punti dietro si spengono senza altro calcolo.
+  g.o = { r: 0, g: 0, b: 0, s: 0 };
+  g.sphere = (ctx, shade) => {
+    const P = ctx.P;
+    const o = g.o;
+    for (let i = 0; i < N_GLOBE; i++) {
+      const facing = g.turn(ux[i], uy[i], uz[i]);
+      const j = i * 3;
+      P.pos[j] = g.nx * GLOBE_R; P.pos[j + 1] = g.ny * GLOBE_R + GLOBE_Y; P.pos[j + 2] = g.nz * GLOBE_R;
+      if (facing === 0) { P.size[i] = 0; continue; }
+      shade(i, facing);
+      P.col[j] = o.r; P.col[j + 1] = o.g; P.col[j + 2] = o.b;
+      P.size[i] = o.s;
+    }
+  };
+
+  // Due mappe adiacenti e il peso per l'anno dato.
+  g.bracket = (frames, year) => {
+    if (!frames || !frames.length) return null;
+    let k = 0;
+    while (k < frames.length - 2 && frames[k + 1].year <= year) k++;
+    const a = frames[k], b = frames[Math.min(frames.length - 1, k + 1)];
+    return { a: a.v, b: b.v, mix: b.year > a.year ? clamp01((year - a.year) / (b.year - a.year)) : 0 };
+  };
+
+  // Anello: parte in alto e gira in senso orario. fn(frazione 0..1) lascia colore e misura in g.o.
+  g.ring = (ctx, fn) => {
+    const P = ctx.P;
+    const o = g.o;
+    for (let k = 0; k < N_RING; k++) {
+      const i = I_RING + k;
+      if (ctx.fresh) {
+        const th = (k / N_RING) * TAU;
+        const j = i * 3;
+        P.pos[j] = Math.sin(th) * RING_R; P.pos[j + 1] = GLOBE_Y + Math.cos(th) * RING_R; P.pos[j + 2] = 0;
+      }
+      fn(k / N_RING);
+      paint(P, i, o.r, o.g, o.b, o.s);
+    }
+  };
+  // Etichetta sull'anello: fuori dal cerchio, tranne in cima, dove fuori non c'e' posto.
+  g.ringLabel = (ctx, f, text, alpha, red = false) => {
+    const th = f * TAU;
+    const top = Math.abs(Math.sin(th)) < 0.2 && Math.cos(th) > 0;
+    const r = top ? RING_R - 0.16 : RING_R + 0.14;
+    const x = Math.sin(th) * r;
+    ctx.labels.push({
+      x, y: GLOBE_Y + Math.cos(th) * r, text, alpha, red,
+      align: top ? 'center' : x > 0 ? 'left' : 'right',
+    });
+  };
+  return g;
+}
+
+// Colore di un'anomalia: sotto la soglia il punto resta neutro e fioco, sopra prende la tinta
+// piena (rosso caldo, ghiaccio freddo). Niente mezze tinte: bianco piu' rosso fa rosa.
+function anomaly(o, s, facing, nr, ng, nb, hotGain) {
+  const f = s < 0 ? -s : s;
+  const w = f <= 0.06 ? 0 : f >= 0.28 ? 1 : smooth((f - 0.06) / 0.22);
+  const v = (s > 0 ? 0.22 + hotGain * f : 0.2 + 0.6 * f) * w * facing;
+  const k = (1 - w) * facing;
+  if (s > 0) { o.r = nr * k + RR * v; o.g = ng * k + RG * v; o.b = nb * k + RB * v; }
+  else { o.r = nr * k + IR * v; o.g = ng * k + IG * v; o.b = nb * k + IB * v; }
+  o.s = 0.021 + 0.016 * f;
+}
+
+// ── 3 · L'aria ───────────────────────────────────────────────────────────────
+// Anomalia della temperatura dell'aria (ERA5), agosto 1993 → 2025. L'anello e' il termometro:
+// il giro completo vale 1,5 °C.
+function makeAir(g) {
+  let peak = 0;
+  return function fill(ctx) {
+    const { bar, spin, kick, n } = ctx;
+    g.prepare();
+    g.setYaw(spin);
+    const year = 1993 + 32 * ramp(bar, 0.8, 11.5);
+    const fr = g.bracket(g.air, year);
+    const land = g.land;
+    const o = g.o;
+    const hot = 0.95 + 0.3 * kick;
+
+    g.sphere(ctx, (i, facing) => {
+      const base = land && land[i] ? 0.3 : 0.085;
+      if (!fr) { const b = (land ? base : 0.16) * facing; o.r = WR * b; o.g = WG * b; o.b = WB * b; o.s = 0.021; return; }
+      anomaly(o, fr.a[i] + (fr.b[i] - fr.a[i]) * fr.mix, facing, WR * base, WG * base, WB * base, hot);
+    });
+
+    const temp = tempAt(year);
+    const frac = temp / 1.5;
+    if (bar < 1) peak = 0;
+    peak = Math.max(peak, frac);
+    const show = ramp(bar, 0.5, 1.5);
+    const bLit = (0.5 + 0.25 * kick) * show;
+    g.ring(ctx, (f) => {
+      const lit = f < frac;
+      const isPeak = f >= peak - 0.004 && f <= peak + 0.004;
+      const b = lit ? bLit : isPeak ? 1.1 * show : 0.13 * show;
+      if (lit || isPeak) { o.r = RR * b; o.g = RG * b; o.b = RB * b; } else { o.r = WR * b; o.g = WG * b; o.b = WB * b; }
+      o.s = lit ? 0.03 : 0.016;
+    });
+    dust(ctx, I_TRACE, n);
+
+    ctx.trail = 0.62;
+    g.ringLabel(ctx, 0, '1,5 °C', show);
+    ctx.readout = `${Math.floor(year)} · +${fmtIt(temp, 2)} °C`;
+  };
+}
+
+// ── 4 · Il mare ──────────────────────────────────────────────────────────────
+// Stesso globo: le terre si spengono, il mare mostra la sua anomalia (GLORYS12) e le correnti
+// vere trascinano scie di luce. Poi l'anello dice dove va il calore: 89% in mare, 1% in aria.
+function makeOcean(g, atlas) {
+  const tlon = new Float32Array(N_TRACE), tlat = new Float32Array(N_TRACE), tage = new Float32Array(N_TRACE);
+  for (let k = 0; k < N_TRACE; k++) { tlon[k] = Math.random() * 360 - 180; tlat[k] = Math.random() * 150 - 75; tage[k] = Math.random(); }
+  const cur = [0, 0];
+  const [OCEAN, LAND, ICE] = ENERGY_BUDGET.splits.map((s) => s.pct / 100);
+  const D2R = Math.PI / 180;
+
+  return function fill(ctx) {
+    const { P, bar, spin, kick, dt, n } = ctx;
+    g.prepare();
+    g.setYaw(spin);
+    const year = 1993 + 32 * ramp(bar, 0.8, 8.2);
+    const fr = g.bracket(g.sea, year);
+    const mask = g.seaMask;
+    const o = g.o;
+    const hot = 0.9 + 0.3 * kick;
+
+    g.sphere(ctx, (i, facing) => {
+      if (!fr || !mask[i]) {
+        // Terra (o mappa assente): un'ombra appena visibile.
+        const b = (fr ? 0.03 : 0.12) * facing;
+        o.r = WR * b; o.g = WG * b; o.b = WB * b; o.s = 0.017;
+        return;
+      }
+      anomaly(o, fr.a[i] + (fr.b[i] - fr.a[i]) * fr.mix, facing, IR * 0.13, IG * 0.13, IB * 0.13, hot);
+    });
+
+    // Correnti: ogni scia segue il campo u, v reale (velocita' esagerata per vederla).
+    const speed = 11 * (1 + 0.8 * kick);
+    for (let k = 0; k < N_TRACE; k++) {
+      const i = I_TRACE + k;
+      atlas.sampleCurrent(tlon[k], tlat[k], cur);
+      const spd = Math.abs(cur[0]) + Math.abs(cur[1]);
+      tage[k] += dt * 0.25;
+      if (tage[k] > 1 || (spd < 0.015 && Math.random() < 0.2)) {
+        tlon[k] = Math.random() * 360 - 180; tlat[k] = Math.random() * 150 - 75; tage[k] = 0;
+      } else {
+        tlon[k] += (cur[0] * speed * dt) / Math.max(0.25, Math.cos(tlat[k] * D2R));
+        tlat[k] = Math.max(-78, Math.min(78, tlat[k] + cur[1] * speed * dt));
+        if (tlon[k] > 180) tlon[k] -= 360; else if (tlon[k] < -180) tlon[k] += 360;
+      }
+      const cl = Math.cos(tlat[k] * D2R);
+      const facing = g.turn(cl * Math.sin(tlon[k] * D2R), Math.sin(tlat[k] * D2R), cl * Math.cos(tlon[k] * D2R));
+      const life = tage[k] * (1 - tage[k]) * 4;
+      const b = spd < 0.015 ? 0 : life * Math.min(1, 0.25 + spd * 1.8) * 0.5 * facing;
+      const R = GLOBE_R * 1.012;
+      put(P, i, g.nx * R, g.ny * R + GLOBE_Y, g.nz * R, lerp(IR, WR, 0.5) * b, lerp(IG, WG, 0.5) * b, lerp(IB, WB, 0.5) * b, b > 0 ? 0.017 : 0);
+    }
+
+    // Anello: dove finisce il calore in eccesso.
+    const ringFill = smooth(ramp(bar, 8.6, 10.6));
+    const E1 = OCEAN, E2 = OCEAN + LAND, E3 = OCEAN + LAND + ICE, GAP = 0.0025;
+    const bSea = 0.5 + 0.2 * kick, bAir = 1.1 + 0.4 * kick;
+    g.ring(ctx, (f) => {
+      const gap = (f > E1 - GAP && f < E1 + GAP) || (f > E2 - GAP && f < E2 + GAP) || (f > E3 - GAP && f < E3 + GAP);
+      if (f > ringFill || ringFill <= 0 || gap) { o.r = o.g = o.b = 0; o.s = 0; return; }
+      if (f < E1) { o.r = IR * bSea; o.g = IG * bSea; o.b = IB * bSea; o.s = 0.03; }
+      else if (f < E3) { o.r = WR * 0.3; o.g = WG * 0.3; o.b = WB * 0.3; o.s = 0.02; }
+      else { o.r = RR * bAir; o.g = RG * bAir; o.b = RB * bAir; o.s = 0.05; }
+    });
+    dust(ctx, I_TRACE + N_TRACE, n);
+
+    ctx.trail = 0.8;
+    const la = ramp(bar, 10.3, 11);
+    g.ringLabel(ctx, OCEAN / 2, `mare ${Math.round(OCEAN * 100)}%`, la);
+    g.ringLabel(ctx, 0.995, 'aria 1%', la, true);
+    ctx.readout = bar < 8.6 ? `${Math.floor(year)}` : `calore in eccesso · ${ENERGY_BUDGET.totalHeatZJ} ZJ dal 1971`;
+  };
+}
+
+// ── 5 · Dove finisce ─────────────────────────────────────────────────────────
+// Il fiume della CO₂ emessa in un anno si divide in tre: meta' resta nell'aria (rossa),
+// il resto lo assorbono terra e mare e svanisce. Poi il controfattuale: senza pozzi resta tutto.
+function makeFlow() {
+  const N_FLOW = 30000;
+  const SH = [CARBON_BUDGET.atmosphere, CARBON_BUDGET.land, CARBON_BUDGET.ocean].map((v) => v / CARBON_BUDGET.total);
+  const CUM = [0, SH[0], SH[0] + SH[1]];
+  const TH = 1.1, TOP = 0.78;
+  const CEN = [1.3, -0.1, -1.0];
+  // Controfattuale: i due pozzi risalgono e si accodano sotto il ramo dell'aria.
+  const CF = [CEN[0], CEN[0] - (SH[0] + SH[1]) * TH * 0.5, CEN[0] - (SH[0] + SH[2]) * TH * 0.5 - SH[1] * TH];
+  const X_IN = -4.4, X_LEN = 8.8;
+  let phase = 0;
+
+  return function fill(ctx) {
+    const { P, r1, r2, r3, bar, t, dt, kick, half, n } = ctx;
+    phase += dt * (0.085 + 0.06 * half);
+    const cf = smooth(ramp(bar, 9.4, 11)) * (1 - smooth(ramp(bar, 15, 16)));
+    const wob = t * 1.6;
+
+    for (let i = 0; i < N_FLOW; i++) {
+      const q = i / N_FLOW;
+      const br = q < CUM[1] ? 0 : q < CUM[2] ? 1 : 2;
+      let u = r2[i] + phase * (0.75 + 0.5 * r3[i]);
+      u -= Math.floor(u);
+      const x = X_IN + u * X_LEN;
+      const sx = (x + 1.7) / 2.6;
+      const s = sx <= 0 ? 0 : sx >= 1 ? 1 : sx * sx * (3 - 2 * sx);
+      const w = r1[i];
+      const yTrunk = TOP - (CUM[br] + w * SH[br]) * TH;
+      let yBranch = CEN[br] + (0.5 - w) * SH[br] * TH;
+      let sink = 0;
+      if (br > 0) {
+        yBranch += (CF[br] - CEN[br]) * cf;
+        const kx = (x - 1.2) / 2.2;
+        sink = (kx <= 0 ? 0 : kx >= 1 ? 1 : kx * kx * (3 - 2 * kx)) * (1 - cf);
+      }
+      const y = yTrunk + (yBranch - yTrunk) * s + 0.022 * Math.sin(x * 4 + wob + i * 0.7) - sink * 0.22;
+      const hot = br === 0 ? s : cf * s;
+      const edge = u < 0.05 ? u * 20 : u > 0.95 ? (1 - u) * 20 : 1;
+      const b = (0.3 + 0.3 * kick * r3[i] + 0.12 * hot) * edge * (1 - sink);
+      const cool = br > 0 ? s * 0.7 * (1 - cf) : 0;
+      const j = i * 3;
+      P.pos[j] = x; P.pos[j + 1] = y; P.pos[j + 2] = (r3[i] - 0.5) * 0.3;
+      const nr = WR + (IR - WR) * cool, ng = WG + (IG - WG) * cool, nb = WB + (IB - WB) * cool;
+      P.col[j] = (nr + (RR - nr) * hot) * b; P.col[j + 1] = (ng + (RG - ng) * hot) * b; P.col[j + 2] = (nb + (RB - nb) * hot) * b;
+      P.size[i] = 0.022;
+    }
+    dust(ctx, N_FLOW, n);
+
+    ctx.cam.x = Math.sin(t * 0.1) * 0.25; ctx.cam.y = 0.15; ctx.cam.ly = 0.15;
+    ctx.trail = 0.88;
+
+    const la = ramp(bar, 1.6, 2.6) * (1 - cf);
+    const pct = (v) => `${Math.round(v * 100)}%`;
+    ctx.labels.push({ x: 3.55, y: CEN[0] + SH[0] * TH * 0.5 + 0.14, text: `aria ${pct(SH[0])}`, align: 'right', alpha: la, red: true });
+    ctx.labels.push({ x: 3.55, y: CEN[1] + SH[1] * TH * 0.5 + 0.14, text: `terra ${pct(SH[1])}`, align: 'right', alpha: la });
+    ctx.labels.push({ x: 3.55, y: CEN[2] + SH[2] * TH * 0.5 + 0.14, text: `mare ${pct(SH[2])}`, align: 'right', alpha: la });
+    ctx.readout = cf > 0.02
+      ? `senza pozzi · ${Math.round(lerp(CARBON_BUDGET.observed2025, CARBON_BUDGET.counterfactual2025, cf))} ppm`
+      : `${fmtIt(CARBON_BUDGET.total, 1)} Gt CO₂ l’anno`;
+  };
+}
+
+// ── 6 · Chi emette ───────────────────────────────────────────────────────────
+// Sette colonne di LED come un VU-meter. Tre letture degli stessi paesi: oggi, a testa,
+// dal 1850. La colonna piu' alta e' rossa; le classifiche si ribaltano a tempo.
+function makeEmitters() {
+  const COLS = 14, ROWS = 66, PITCH = 0.042, Y0 = -1.32, SPACING = 1.02;
+  const NC = EMITTERS.length;
+  const CELLS = NC * COLS * ROWS;
+  const READS = [
+    { key: 'share2024', unit: '%', label: '2024 · quota delle emissioni mondiali' },
+    { key: 'perCapita', unit: ' t', label: '2024 · tonnellate di CO₂ a testa' },
+    { key: 'cumulative', unit: '%', label: '1850–2024 · quota delle emissioni cumulate' },
+  ].map((r) => {
+    const max = Math.max(...EMITTERS.map((e) => e[r.key]));
+    return { ...r, max, top: EMITTERS.findIndex((e) => e[r.key] === max) };
+  });
+  const SEG = 16 / READS.length;
+  const val = new Float32Array(NC), hgt = new Float32Array(NC);
+  const xOf = (c) => (c - (NC - 1) / 2) * SPACING;
+
+  return function fill(ctx) {
+    const { P, r3, bar, t, kick, n } = ctx;
+    const ri = Math.min(READS.length - 1, Math.floor(bar / SEG));
+    const rd = READS[ri];
+    const k = smooth(ramp(bar - ri * SEG, 0, 1.1));
+    for (let c = 0; c < NC; c++) {
+      const prev = ri > 0 ? EMITTERS[c][READS[ri - 1].key] / READS[ri - 1].max : 0;
+      val[c] = lerp(prev, EMITTERS[c][rd.key] / rd.max, k);
+      // Il colpo di cassa fa saltare la cima, come l'ago di un VU-meter.
+      hgt[c] = val[c] * (ROWS - 1) + kick * (0.6 + 1.6 * r3[c]);
+    }
+
+    if (ctx.fresh) {
+      // Ogni punto ha la sua cella; i punti in piu' riposano spenti sotto la prima copia.
+      for (let i = 0; i < n; i++) {
+        const cell = i % CELLS;
+        const row = Math.floor((cell % (COLS * ROWS)) / COLS);
+        put(P, i, xOf(Math.floor(cell / (COLS * ROWS))) + ((cell % COLS) - (COLS - 1) / 2) * PITCH, Y0 + row * PITCH, 0, 0, 0, 0, 0);
+      }
+    }
+    const redCol = k > 0.5 ? rd.top : -1;
+    for (let c = 0, i = 0; c < NC; c++) {
+      const h = hgt[c];
+      const red = c === redCol;
+      const cr = red ? RR : WR, cg = red ? RG : WG, cb = red ? RB : WB;
+      for (let row = 0; row < ROWS; row++) {
+        // Una riga buia ogni sei: i segmenti dello strumento.
+        const b = row % 6 === 5 ? 0 : row > h ? -1 : (0.55 + 0.35 * (row / (h > 1 ? h : 1))) * (row > h - 1.5 ? 1.6 : 1);
+        for (let col = 0; col < COLS; col++, i++) {
+          if (b === 0) P.size[i] = 0;
+          else if (b < 0) paint(P, i, WR * 0.045, WG * 0.045, WB * 0.045, 0.02);
+          else paint(P, i, cr * b, cg * b, cb * b, 0.03);
+        }
+      }
+    }
+
+    ctx.cam.x = Math.sin(t * 0.13) * 0.18; ctx.cam.y = 0.12; ctx.cam.ly = 0.12;
+    ctx.trail = 0.7;
+
+    const la = ramp(bar, 0.9, 1.6);
+    for (let c = 0; c < NC; c++) {
+      const prev = ri > 0 ? EMITTERS[c][READS[ri - 1].key] : 0;
+      const v = lerp(prev, EMITTERS[c][rd.key], k);
+      ctx.labels.push({ x: xOf(c), y: Y0 - 0.13, text: EMITTERS[c].name, alpha: la });
+      ctx.labels.push({
+        x: xOf(c), y: Y0 + val[c] * (ROWS - 1) * PITCH + 0.2, text: `${fmtIt(v, 1)}${rd.unit}`,
+        alpha: la, red: c === redCol,
+      });
+    }
+    ctx.readout = rd.label;
+  };
+}
+
+// ── 7 · Quanto resta ─────────────────────────────────────────────────────────
+// 170 quadrati di luce: ognuno e' un miliardo di tonnellate di CO₂ che si possono ancora
+// emettere per restare sotto 1,5 °C. Si spengono fino a oggi, poi al ritmo attuale fino a zero.
+function makeBudget() {
+  const GX = 17, GY = 10, CELL = 0.33, DOTS = 6, DP = 0.046, CY = 0.3;
+  const TOTAL = GX * GY;               // = BUDGET_15.gt
+  const PER = DOTS * DOTS;
+  const LIT = TOTAL * PER;
+  const TOP = CY + ((GY - 1) / 2) * CELL;
+  const LEFT = -((GX - 1) / 2) * CELL;
+
+  return function fill(ctx) {
+    const { P, bar, t, kick, n } = ctx;
+    const yearsIn = Math.max(0, (Date.now() - Date.UTC(BUDGET_15.fromYear, 0, 1)) / (365.25 * 864e5));
+    const today = Math.min(TOTAL, yearsIn * BUDGET_15.perYear);
+    const burned = bar < 8.5
+      ? today * smooth(ramp(bar, 2.4, 5.4))
+      : lerp(today, TOTAL, Math.pow(ramp(bar, 8.5, 15), 1.15));
+    const cur = Math.floor(burned);
+
+    if (ctx.fresh) {
+      for (let i = 0; i < n; i++) {
+        const d = i % LIT;
+        const cell = Math.floor(d / PER);
+        const dd = d % PER;
+        put(P, i,
+          LEFT + (cell % GX) * CELL + ((dd % DOTS) - (DOTS - 1) / 2) * DP,
+          TOP - Math.floor(cell / GX) * CELL + (Math.floor(dd / DOTS) - (DOTS - 1) / 2) * DP,
+          0, 0, 0, 0, 0);
+      }
+    }
+    const bLit = 0.6 + 0.28 * kick;
+    for (let cell = 0, i = 0; cell < TOTAL; cell++) {
+      let r, g, b, s;
+      if (cell < cur) {
+        // Brace: quello che e' gia' stato emesso.
+        const e = 0.16 + 0.06 * Math.sin(t * 2 + cell * 1.3);
+        r = RR * e; g = RG * e; b = RB * e; s = 0.026;
+      } else if (cell === cur && burned < TOTAL) {
+        const e = 1.7 - (burned - cur) * 1.1;
+        r = RR * e; g = RG * e; b = RB * e; s = 0.04;
+      } else { r = WR * bLit; g = WG * bLit; b = WB * bLit; s = 0.03; }
+      for (let d = 0; d < PER; d++, i++) paint(P, i, r, g, b, s);
+    }
+
+    ctx.cam.x = Math.sin(t * 0.11) * 0.2; ctx.cam.y = 0.12; ctx.cam.ly = 0.12;
+    ctx.trail = 0.76;
+
+    ctx.labels.push({ x: LEFT - 0.13, y: TOP + 0.3, text: '1 quadrato = 1 Gt CO₂', align: 'left', alpha: ramp(bar, 1.5, 2.5) });
+    const date = BUDGET_15.fromYear + burned / BUDGET_15.perYear;
+    const yr = Math.floor(date);
+    const left = Math.round(TOTAL - burned);
+    ctx.readout = left > 0
+      ? `${MONTHS[Math.min(11, Math.floor((date - yr) * 12))]} ${yr} · restano ${left} Gt CO₂`
+      : `${yr} · budget esaurito`;
+  };
+}
+
+// ── 8 · Zero ─────────────────────────────────────────────────────────────────
+// Il globo torna bianco e un sole gli gira attorno. L'anello e' la manopola delle emissioni:
+// scende fino a zero, e quando arriva a zero si chiude in bianco.
+function makeZero(g) {
+  return function fill(ctx) {
+    const { bar, spin, kick, n } = ctx;
+    g.prepare();
+    g.setYaw(spin);
+    const sun = bar * (TAU / 8) + 1.2;
+    const lx = Math.sin(sun) * 0.95, ly = 0.25, lz = Math.cos(sun) * 0.95;
+    const land = g.land;
+    const o = g.o;
+    const beat = 0.12 * kick;
+
+    g.sphere(ctx, (i, facing) => {
+      const d = g.nx * lx + g.ny * ly + g.nz * lz;
+      const lam = d > 0 ? d * Math.sqrt(d) : 0;
+      const isLand = land ? land[i] : 0;
+      const b = (isLand ? 0.26 + lam + beat : 0.05 + 0.2 * lam) * facing;
+      o.r = WR * b; o.g = WG * b; o.b = WB * b; o.s = isLand ? 0.025 : 0.018;
+    });
+
+    const emis = 1 - smooth(ramp(bar, 9, 13));
+    const zero = bar >= 13;
+    const closed = zero ? 0.25 + 0.7 * Math.exp(-(bar - 13) * 1.1) : 0;
+    const show = ramp(bar, 0.5, 1.5);
+    const bLit = (0.5 + 0.25 * kick) * show;
+    g.ring(ctx, (f) => {
+      if (zero) { o.r = WR * closed; o.g = WG * closed; o.b = WB * closed; o.s = 0.026; return; }
+      const lit = f < emis;
+      const b = lit ? bLit : 0.12 * show;
+      if (lit) { o.r = RR * b; o.g = RG * b; o.b = RB * b; } else { o.r = WR * b; o.g = WG * b; o.b = WB * b; }
+      o.s = lit ? 0.03 : 0.016;
+    });
+    dust(ctx, I_TRACE, n);
+
+    ctx.trail = 0.62;
+    ctx.readout = zero ? 'emissioni nette · zero' : `emissioni · ${fmtIt(CARBON_BUDGET.total * emis, 1)} Gt CO₂ l’anno`;
+  };
+}
+
+export function buildScenes(atlas) {
+  const globe = makeGlobe(atlas);
+  return [
+    { id: 'ice', fill: makeIce() },
+    { id: 'keeling', fill: makeKeeling() },
+    { id: 'air', fill: makeAir(globe) },
+    { id: 'ocean', fill: makeOcean(globe, atlas) },
+    { id: 'flow', fill: makeFlow() },
+    { id: 'emitters', fill: makeEmitters() },
+    { id: 'budget', fill: makeBudget() },
+    { id: 'zero', fill: makeZero(globe) },
+  ];
+}

@@ -1,0 +1,308 @@
+/* Lo show e' luce su nero. Le scritte sono ospiti: una riga ogni tanto, un contatore, etichette minime. */
+
+@font-face {
+  font-family: "Archivo";
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("vendor/fonts/archivo-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 400;
+  font-display: swap;
+  src: url("vendor/fonts/plexmono-400-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 500;
+  font-display: swap;
+  src: url("vendor/fonts/plexmono-500-latin.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-weight: 600;
+  font-display: swap;
+  src: url("vendor/fonts/plexmono-600-latin.woff2") format("woff2");
+}
+
+:root {
+  --ink: #eef2f6;
+  --ink-2: #9aa7b0;
+  --ink-3: #5d6a73;
+  --red: #ff2a3a;
+  --border: rgba(238, 242, 246, 0.16);
+  --sans: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* margine di proiezione */
+  --pad-x: clamp(20px, 3.4vw, 72px);
+  --pad-y: clamp(16px, 4.4vh, 56px);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+body.cursor-hidden { cursor: none; }
+
+#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* ── Scritte di proiezione ──────────────────────────────────────────────── */
+.overlay, .labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+.overlay { z-index: 12; }
+.labels { z-index: 11; }
+body.clean .overlay, body.clean .labels { opacity: 0; }
+
+/* Didascalia: una riga in basso a sinistra, compare per qualche battuta e se ne va. */
+.caption {
+  position: absolute;
+  left: var(--pad-x);
+  bottom: var(--pad-y);
+  max-width: 64vw;
+  opacity: 0;
+  transform: translateY(0.5vh);
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+.caption.is-on { opacity: 1; transform: none; }
+
+.cap-text {
+  margin: 0;
+  font-size: clamp(1.05rem, 2.05vw, 2.9rem);
+  font-weight: 560;
+  line-height: 1.15;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  text-shadow: 0 0 1.2em rgba(0, 0, 0, 0.9), 0 0 0.3em rgba(0, 0, 0, 0.9);
+}
+
+.src {
+  margin: 0.7em 0 0;
+  font-family: var(--mono);
+  font-size: clamp(0.56rem, 0.7vw, 0.95rem);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  color: var(--ink-3);
+}
+
+/* Titolo: solo in apertura del loop, al centro. */
+.title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.5s ease;
+}
+.title.is-on { opacity: 1; }
+.title h1 {
+  margin: 0;
+  font-size: clamp(1.2rem, 2.5vw, 3.4rem);
+  font-weight: 500;
+  letter-spacing: 0.32em;
+  text-indent: 0.32em;
+  text-transform: uppercase;
+}
+
+/* Contatore: il dato che scorre, in basso a destra. */
+.readout {
+  position: absolute;
+  right: var(--pad-x);
+  bottom: var(--pad-y);
+  font-family: var(--mono);
+  font-size: clamp(0.72rem, 1.12vw, 1.5rem);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-shadow: 0 0 1em rgba(0, 0, 0, 0.9);
+}
+
+.lbl {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-family: var(--mono);
+  font-size: clamp(0.6rem, 0.86vw, 1.15rem);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: var(--ink-2);
+  white-space: nowrap;
+  text-shadow: 0 0 0.8em #000, 0 0 0.25em #000;
+  will-change: transform, opacity;
+}
+.lbl.is-red { color: var(--red); }
+
+.progress { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(255, 255, 255, 0.05); }
+.progress i { display: block; height: 100%; width: 0%; background: rgba(238, 242, 246, 0.5); }
+
+/* ── Buio ───────────────────────────────────────────────────────────────── */
+.blackout { position: fixed; inset: 0; z-index: 40; background: #000; }
+
+/* ── Avvio ──────────────────────────────────────────────────────────────── */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(10px);
+  padding: 24px;
+  transition: opacity 0.45s ease;
+}
+.splash.is-hidden { opacity: 0; pointer-events: none; }
+/* Finche' si aspetta l'avvio, dietro resta solo l'animazione: niente scritte ne' comandi. */
+body.waiting #overlay, body.waiting #labels, body.waiting #hud { visibility: hidden; }
+
+.splash-card { width: min(560px, 100%); }
+
+.sp-eyebrow {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.splash-card h2 {
+  margin: 14px 0 12px;
+  font-size: clamp(1.5rem, 3vw, 2.2rem);
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  line-height: 1.25;
+}
+
+.sp-desc { margin: 0; font-size: 0.95rem; line-height: 1.55; color: var(--ink-2); }
+
+.sp-load { margin: 26px 0 22px; }
+.sp-bar { height: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.sp-bar span { display: block; height: 100%; width: 4%; background: var(--ink); transition: width 0.2s ease; }
+.sp-status { margin-top: 9px; font-family: var(--mono); font-size: 0.72rem; color: var(--ink-3); }
+.sp-status.is-warn { color: var(--red); }
+
+.sp-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-weight: 500;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+  padding: 11px 16px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.btn:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.4); }
+.btn.primary { background: var(--ink); border-color: var(--ink); color: #000; }
+.btn.primary:hover { background: #fff; }
+.btn.is-on { border-color: var(--ink); background: rgba(255, 255, 255, 0.14); }
+
+.sp-keys {
+  margin: 26px 0 0;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  line-height: 2.1;
+  color: var(--ink-3);
+}
+
+kbd {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: var(--ink);
+}
+
+/* ── Regia ──────────────────────────────────────────────────────────────── */
+.hud {
+  position: fixed;
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 14px;
+  max-width: calc(100vw - 24px);
+  padding: 7px 12px;
+  background: rgba(0, 0, 0, 0.8);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+.hud.is-hidden { opacity: 0; pointer-events: none; transform: translate(-50%, -14px); }
+.hud-group { display: flex; align-items: center; gap: 4px; }
+
+.hb {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 5px 8px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.hb:hover { background: rgba(255, 255, 255, 0.14); color: #fff; }
+.hb.is-on { background: var(--ink); border-color: var(--ink); color: #000; }
+.hb.accent { border-color: rgba(255, 255, 255, 0.45); color: #fff; }
+
+.beat-leds { display: flex; gap: 4px; padding: 0 4px; }
+.beat-leds i { display: block; width: 7px; height: 7px; background: rgba(255, 255, 255, 0.16); }
+.beat-leds i.on { background: var(--ink); }
+.beat-leds i:first-child.on { background: var(--red); }
+
+.bpm-readout, .bar-readout { font-family: var(--mono); font-size: 0.72rem; font-weight: 600; color: #fff; padding: 0 3px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bar-readout { color: var(--ink-3); font-weight: 400; }
+
+.mic-meter { width: 34px; height: 4px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.mic-meter span { display: block; height: 100%; width: 0%; background: var(--ink); }
+
+.help-modal { position: fixed; inset: 0; z-index: 35; display: grid; place-items: center; background: rgba(0, 0, 0, 0.8); backdrop-filter: blur(8px); }
+.help-box { width: min(540px, 92vw); background: #000; border: 1px solid var(--border); padding: 20px 24px; }
+.help-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-family: var(--mono); }
+.help-head h3 { margin: 0; font-size: 0.85rem; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; }
+.help-list { margin: 0; display: grid; gap: 7px; font-family: var(--mono); }
+.help-list > div { display: grid; grid-template-columns: 96px 1fr; align-items: center; gap: 10px; font-size: 0.78rem; }
+.help-list dt, .help-list dd { margin: 0; }
+.help-list dd { color: var(--ink-2); }
+
+/* Schermi stretti (telefono in verticale): la didascalia va a capo sopra il contatore. */
+@media (max-width: 760px) {
+  .caption { max-width: none; right: var(--pad-x); bottom: calc(var(--pad-y) + 2.2rem); }
+  .cap-text { font-size: 1.05rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caption, .title { transition: none; }
+}

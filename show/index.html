@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Il carbonio che resta · show</title>
+<meta name="description" content="Otto scene di luce sui dati reali del clima (NOAA, Global Carbon Budget 2025, Copernicus), in loop a 160 BPM: 40 mila punti luce che cambiano figura a tempo di musica.">
+<meta name="theme-color" content="#000000">
+<meta name="atlas-base" content="../ocean-earth/data/">
+<meta name="atlas-fallback" content="https://co2-info-atlas.pages.dev/">
+<link rel="icon" href="../co2-info/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="waiting">
+
+<canvas id="stage" aria-label="Visualizzazione del clima fatta di punti luce, sincronizzata a 160 BPM"></canvas>
+
+<!-- Etichette ancorate alla figura: poche, piccole -->
+<div id="labels" class="labels" aria-hidden="true"></div>
+
+<!-- Scritte di proiezione: una didascalia ogni tanto, un contatore, nient'altro (tasto S le toglie) -->
+<main id="overlay" class="overlay">
+  <div id="title" class="title">
+    <h1 id="title-text"></h1>
+    <p id="title-src" class="src"></p>
+  </div>
+  <div id="caption" class="caption">
+    <p id="cap-text" class="cap-text"></p>
+    <p id="cap-src" class="src"></p>
+  </div>
+  <div id="readout" class="readout" aria-hidden="true"></div>
+  <div class="progress" aria-hidden="true"><i id="progress-fill"></i></div>
+</main>
+
+<!-- Buio istantaneo (tasto B) -->
+<div id="blackout" class="blackout" hidden></div>
+
+<!-- Schermata di avvio: la vede solo chi sta alla regia -->
+<div id="splash" class="splash">
+  <div class="splash-card">
+    <p class="sp-eyebrow">CO₂·info × Atlante del clima</p>
+    <h2>Il carbonio che resta</h2>
+    <p class="sp-desc">Otto scene di luce sui dati del clima · 128 battute a 160 BPM (3:12) in loop · la musica arriva da fuori.</p>
+
+    <div class="sp-load">
+      <div class="sp-bar"><span id="load-fill"></span></div>
+      <div class="sp-status" id="load-status">Carico i dati Copernicus…</div>
+    </div>
+
+    <div class="sp-actions">
+      <button id="btn-start" class="btn primary" type="button">Avvia a schermo intero</button>
+      <button id="btn-start-win" class="btn" type="button">Avvia in finestra</button>
+      <button id="btn-start-mic" class="btn" type="button">Microfono / line-in</button>
+    </div>
+
+    <p class="sp-keys">
+      <kbd>R</kbd> aggancia l’uno · <kbd>T</kbd> tap tempo · <kbd>1</kbd>–<kbd>8</kbd> scene · <kbd>A</kbd> luce / LED / ASCII ·
+      <kbd>S</kbd> senza scritte · <kbd>B</kbd> buio · <kbd>?</kbd> tutti i comandi
+    </p>
+  </div>
+</div>
+
+<!-- Regia (si nasconde da sola; H la blocca) -->
+<aside id="hud" class="hud" aria-label="Regia">
+  <div class="hud-group" id="hud-scenes"></div>
+
+  <div class="hud-group">
+    <button id="hud-play" class="hb" type="button" title="Play / pausa (spazio)">❚❚</button>
+    <button id="hud-mode" class="hb accent" type="button" title="Resa: LUCE / LED / ASCII (A)">LUCE</button>
+    <button id="hud-cell" class="hb" type="button" title="Grana di LED e ASCII (G)">MEDIA</button>
+    <button id="hud-glitch" class="hb" type="button" title="Glitch (X)">Glitch</button>
+    <button id="hud-loop" class="hb" type="button" title="Ripeti la scena (L)">Loop</button>
+    <button id="hud-clean" class="hb" type="button" title="Scritte sì / no (S)">Scritte</button>
+    <button id="hud-black" class="hb" type="button" title="Buio (B)">Buio</button>
+    <button id="hud-fs" class="hb" type="button" title="Schermo intero (F)">⛶</button>
+  </div>
+
+  <div class="hud-group">
+    <div class="beat-leds" id="beat-leds" aria-label="Battiti"><i></i><i></i><i></i><i></i></div>
+    <span class="bpm-readout" id="hud-bpm">160.0</span>
+    <span class="bar-readout" id="hud-bar">001/128</span>
+    <button id="hud-tap" class="hb" type="button" title="Tap tempo (T)">Tap</button>
+    <button id="hud-sync" class="hb accent" type="button" title="Aggancia l’uno della battuta alla cassa (R)">Sync 1</button>
+    <button id="hud-nudge-m" class="hb" type="button" title="Anticipa 25 ms ([)">−25</button>
+    <button id="hud-nudge-p" class="hb" type="button" title="Ritarda 25 ms (])">+25</button>
+    <button id="hud-mic" class="hb" type="button" title="Microfono / line-in (M)">Mic</button>
+    <div class="mic-meter" aria-hidden="true"><span id="mic-bar"></span></div>
+    <button id="hud-help" class="hb" type="button" title="Comandi (?)">?</button>
+  </div>
+</aside>
+
+<div id="help-modal" class="help-modal" hidden>
+  <div class="help-box">
+    <div class="help-head">
+      <h3>Comandi</h3>
+      <button id="help-close" class="hb" type="button">✕</button>
+    </div>
+    <dl class="help-list">
+      <div><dt><kbd>Spazio</kbd></dt><dd>Play / pausa</dd></div>
+      <div><dt><kbd>R</kbd></dt><dd>Aggancia l’uno della battuta al colpo di cassa</dd></div>
+      <div><dt><kbd>T</kbd></dt><dd>Tap tempo (media degli ultimi sei colpi)</dd></div>
+      <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Sposta la fase di 25 ms</dd></div>
+      <div><dt><kbd>−</kbd> <kbd>+</kbd></dt><dd>BPM ±1</dd></div>
+      <div><dt><kbd>1</kbd>–<kbd>8</kbd></dt><dd>Vai alla scena</dd></div>
+      <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Scena precedente / successiva</dd></div>
+      <div><dt><kbd>L</kbd></dt><dd>Ripeti la scena corrente</dd></div>
+      <div><dt><kbd>A</kbd></dt><dd>Resa: luce → parete LED → ASCII</dd></div>
+      <div><dt><kbd>G</kbd></dt><dd>Grana di LED e ASCII</dd></div>
+      <div><dt><kbd>X</kbd></dt><dd>Glitch</dd></div>
+      <div><dt><kbd>S</kbd></dt><dd>Toglie o rimette tutte le scritte</dd></div>
+      <div><dt><kbd>M</kbd></dt><dd>Microfono / line-in: la luce segue la cassa vera</dd></div>
+      <div><dt><kbd>F</kbd></dt><dd>Schermo intero</dd></div>
+      <div><dt><kbd>B</kbd></dt><dd>Buio</dd></div>
+      <div><dt><kbd>H</kbd></dt><dd>Blocca o nasconde questa barra</dd></div>
+    </dl>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -131,6 +131,13 @@ if [ -f "$SRC_DIR/ocean-earth/index.html" ]; then
 </html>
 RINVIO
 fi
+# Presentazione audiovisiva Three.js a 160 BPM (/show/)
+if [ -f "$SRC_DIR/show/index.html" ]; then
+  mkdir -p "$BUILD_DIR/show"
+  cp -R "$SRC_DIR/show/index.html" "$SRC_DIR/show/style.css" "$SRC_DIR/show/js" "$SRC_DIR/show/vendor" "$BUILD_DIR/show/"
+  SHOW_OE_URL="${OE_DATA_URL:-https://co2-info-atlas.pages.dev/}"
+  sed -i "s|<meta name=\"atlas-base\" content=\"../ocean-earth/data/\">|<meta name=\"atlas-base\" content=\"$SHOW_OE_URL\">|; s|<meta name=\"atlas-fallback\" content=\"https://co2-info-atlas.pages.dev/\">|<meta name=\"atlas-fallback\" content=\"/ocean-earth/data/\">|; s|href=\"../co2-info/assets/favicon.svg\"|href=\"/assets/favicon.svg\"|" "$BUILD_DIR/show/index.html"
+fi
 
 # I sorgenti tengono un placeholder perche' l'URL pubblico lo decide il deploy,
 # non il repository.
@@ -166,6 +173,12 @@ done)
     <lastmod>$(date -u +%Y-%m-%d)</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>${PUBLIC_URL}/show/</loc>
+    <lastmod>$(date -u +%Y-%m-%d)</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
   </url>
 $(for P in cer/ cer/statuto/ cer/simulatore/ cer/simulatore/metodo/; do
 cat <<UNA
