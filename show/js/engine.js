@@ -16,6 +16,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { POINT_VERT, POINT_FRAG, QUAD_VERT, TRAIL_FRAG, BLUR_FRAG, DOWN_FRAG, FINAL_FRAG } from './shaders.js';
 import { SCENES, SCENE_BARS, LIGHT, ALERTS, stagesOf } from './data.js';
 import { textPoints, fontEpoch, fontReady, TEXT_BOX } from './text-points.js';
+import { direct, frame } from './regia.js';
 
 export const N = 40000;
 export const FOV = 35;
@@ -147,6 +148,7 @@ export class Engine {
     geom.setAttribute('position', this.attrPos);
     geom.setAttribute('aColor', this.attrCol);
     geom.setAttribute('aSize', this.attrSize);
+    geom.setAttribute('aSwirl', new THREE.BufferAttribute(this.swirl, 3));
     this.pointMat = new THREE.ShaderMaterial({
       vertexShader: POINT_VERT,
       fragmentShader: POINT_FRAG,
@@ -154,7 +156,10 @@ export class Engine {
       depthTest: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uPxPerUnit: { value: 1000 } },
+      uniforms: {
+        uPxPerUnit: { value: 1000 }, uTime: { value: 0 },
+        uBreak: { value: 0 }, uJit: { value: 0 }, uRing: { value: 0 }, uRingAmp: { value: 0 },
+      },
     });
     this.points = new THREE.Points(geom, this.pointMat);
     this.points.frustumCulled = false;
@@ -176,6 +181,14 @@ export class Engine {
     this.fx = { master: 1, trail: 0, noise: 0, pump: 0, mirror: 0, strobe: false };
     this._master = 1;
     this.hush = false;            // il prossimo salto all'indietro e' un loop di battuta, non un cambio scena
+    // La regia delle figure (regia.js): camera in viaggio, stacchi ogni 4 battute, onda sulla cassa.
+    // motion 0..1 la dosa: a 0 le figure tornano ferme, viste di fronte (tasto D).
+    this.motion = 1;
+    this._motion = 1;
+    this._dir = { shot: 0, count: 3, k: 0, brk: 0, charge: 0, rate: 1, fresh: false };
+    this._aim = { x: 0, y: 0.1, z: 7.2, lx: 0, ly: 0.1, lz: 0, roll: 0 };
+    this._shotKey = '';
+    this._roll = 0;
     this._sceneIdx = -1;
     this._lastBar = 0;
     this._stageKey = '';
@@ -196,6 +209,7 @@ export class Engine {
       n: N, P: this.target, r1: this.r1, r2: this.r2, r3: this.r3,
       bar: 0, spin: 0, t: 0, dt: 0.016, kick: 0, half: 0, bass: 0, high: 0,
       cam: { x: 0, y: 0.1, z: 7.2, lx: 0, ly: 0.1, lz: 0 },
+      eye: { x: 0, y: 0.1, z: 7.2 },   // dov'e' davvero la camera (i globi mostrano la faccia che guarda lei)
       trail: 0.8, labels: [], readout: '',
       fresh: true,   // primo fotogramma della scena: e' il momento di scrivere cio' che non cambia
     };
@@ -366,6 +380,8 @@ export class Engine {
       this._beginFlight(stage, bar, info.index, this._stageKey.startsWith('alert:'));
       this._stageKey = stageKey;
       this._stageKind = stage.kind;
+      // una frase che entra di stacco (il Mayday, un messaggio) vuole la camera subito di fronte
+      this._cutCam = stage.kind === 'text' && fl.style === FLIGHTS.cut;
     }
     this._lastBar = bar;
     this._sceneIdx = info.index;
@@ -430,23 +446,76 @@ export class Engine {
     // Il formato cinema si chiude sulle frasi e si riapre sulla figura.
     this._bars += ((this.textOn ? this.textAlpha : 0) - this._bars) * (1 - Math.exp(-dt * 5));
 
-    // Camera: insegue con dolcezza l'obiettivo che la scena dichiara (per le frasi, quello di base).
-    const k = 1 - Math.exp(-dt * (tau < 1 ? 2.6 : 1.8));
-    this.camPos.x += (ctx.cam.x - this.camPos.x) * k;
-    this.camPos.y += (ctx.cam.y - this.camPos.y) * k;
-    this.camPos.z += (ctx.cam.z - this.camPos.z) * k;
-    this.camLook.x += (ctx.cam.lx - this.camLook.x) * k;
-    this.camLook.y += (ctx.cam.ly - this.camLook.y) * k;
-    this.camLook.z += (ctx.cam.lz - this.camLook.z) * k;
-    this.camera.position.copy(this.camPos);
+    // Quanto della figura e' in scena: 1 mentre e' lei la tappa, sfuma mentre nasce dalla frase
+    // o ci collassa dentro. Dosa tutto il movimento della regia.
+    this._motion += (this.motion - this._motion) * (1 - Math.exp(-dt * 4));
+    const figOn = (isText || isSnow ? (figureLive ? 1 - smooth(tau * 3) : 0) : fl.from === 'figure' ? 1 : smooth((tau - 0.3) / 0.7)) * this._motion;
+    const dir = this._dir;
+    const aim = this._aim;
+    let snapCam = !!this._cutCam;
+    this._cutCam = false;
+    if (!isText && !isSnow) {
+      // La figura: inquadratura della regia sopra la camera che la scena dichiara.
+      const next = plan.stages[si + 1];
+      direct(stage.start, next ? next.start : plan.bars, bar, dir);
+      frame(aim, ctx.cam, SCENES[info.index].id, dir.shot, dir.k, this._motion, dir.count);
+      const shotKey = `${stageKey}:${dir.shot}`;
+      if (shotKey !== this._shotKey) {
+        // Stacco: la camera salta (non scivola) e l'immagine prende uno strappo. Solo se si
+        // arriva da un'altra inquadratura della stessa figura, non quando la figura entra.
+        if (this._shotKey.startsWith(`${stageKey}:`) && this._motion > 0.05) {
+          snapCam = true;
+          this.triggerGlitch(0.5 * this._motion);
+        }
+        this._shotKey = shotKey;
+      }
+    } else {
+      dir.shot = 0; dir.k = 0; dir.brk = 0; dir.charge = 0; dir.rate = 1; dir.fresh = false;
+      aim.x = ctx.cam.x; aim.y = ctx.cam.y; aim.z = ctx.cam.z;
+      aim.lx = ctx.cam.lx; aim.ly = ctx.cam.ly; aim.lz = ctx.cam.lz; aim.roll = 0;
+      this._shotKey = '';
+    }
+
+    // Camera: insegue con dolcezza l'obiettivo (sulle frasi torna di fronte, in fretta: le lettere
+    // si leggono solo cosi'); sullo stacco ci va di colpo.
+    const k = snapCam ? 1 : 1 - Math.exp(-dt * (isText && tau < 1 ? 6 : tau < 1 ? 2.6 : 1.8));
+    this.camPos.x += (aim.x - this.camPos.x) * k;
+    this.camPos.y += (aim.y - this.camPos.y) * k;
+    this.camPos.z += (aim.z - this.camPos.z) * k;
+    this.camLook.x += (aim.lx - this.camLook.x) * k;
+    this.camLook.y += (aim.ly - this.camLook.y) * k;
+    this.camLook.z += (aim.lz - this.camLook.z) * k;
+    this._roll += (aim.roll - this._roll) * k;
+    // Il colpo di cassa: la camera fa un piccolo scatto in avanti, piu' deciso se i bassi spingono.
+    const punch = 1 - (0.022 + 0.03 * ctx.bass) * ctx.kick * figOn;
+    this.camera.position.set(
+      this.camLook.x + (this.camPos.x - this.camLook.x) * punch,
+      this.camLook.y + (this.camPos.y - this.camLook.y) * punch,
+      this.camLook.z + (this.camPos.z - this.camLook.z) * punch,
+    );
+    this.camera.up.set(Math.sin(this._roll), Math.cos(this._roll), 0);
     this.camera.lookAt(this.camLook);
     this.camera.updateMatrixWorld();
+    ctx.eye.x = this.camera.position.x; ctx.eye.y = this.camera.position.y; ctx.eye.z = this.camera.position.z;
+
+    // I punti: l'onda sulla cassa (a ottavi e poi a sedicesimi durante la carica), la figura che
+    // si rompe sullo stacco, il tremito degli alti.
+    const pu = this.pointMat.uniforms;
+    const phase = (((rhythm.beatFloat * dir.rate) % 1) + 1) % 1;
+    const fade = (1 - phase) * Math.sqrt(1 - phase);
+    pu.uTime.value = this.time;
+    pu.uRing.value = phase * 6;
+    pu.uRingAmp.value = figOn * fade * (0.13 + 0.22 * ctx.bass) * (dir.rate > 1 ? 0.75 : 1) * (1 + 1.6 * (dir.fresh ? dir.brk : 0));
+    pu.uBreak.value = figOn * (dir.brk * 1.5 + dir.charge * 0.1);
+    pu.uJit.value = figOn * (0.02 * Math.max(0, ctx.high - 0.3) + 0.045 * dir.charge + (dir.fresh ? 0 : 0.12 * dir.brk));
 
     const quick = fl.tune || fl.style === FLIGHTS.cut;
     this._render(isSnow ? 0.3 : tau < 1 ? (quick ? 0.5 : 0.9) : isText ? 0.72 : ctx.trail, rhythm, dt);
 
     // Etichette e contatore appartengono alla figura: entrano e escono con lei.
-    const vis = isText || isSnow ? (figureLive ? 1 - smooth(tau * 2.5) : 0) : fromText ? smooth((tau - 0.5) * 2) : 1;
+    const vis0 = isText || isSnow ? (figureLive ? 1 - smooth(tau * 2.5) : 0) : fromText ? smooth((tau - 0.5) * 2) : 1;
+    // (sullo stacco le etichette si spengono un attimo insieme alla figura che si rompe)
+    const vis = Math.max(0, vis0 * (1 - Math.min(1, dir.brk * 1.4 * this._motion)));
     if (vis < 1) for (const l of ctx.labels) l.alpha *= vis;
     this._projectLabels(ctx.labels);
     this.readout = vis > 0.5 ? ctx.readout : '';

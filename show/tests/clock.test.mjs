@@ -27,6 +27,7 @@ import {
   LIVE_STATE,
   remainingBudget15,
 } from '../js/data.js';
+import { cutsOf, direct, frame, shotsOf, SHOT_IDS, PHRASE } from '../js/regia.js';
 
 test('RhythmClock: matematica esatta a 160 BPM (beat = 0.375s, bar = 1.5s)', () => {
   const clk = new RhythmClock(160);
@@ -246,4 +247,80 @@ test('Telecomando: codici senza lettere ambigue e QR che contiene l\'indirizzo',
 
   const svg = qrSvg('https://co2-info.duckdns.org/show/remote/#abcdefgh23');
   assert.ok(svg.startsWith('<svg') && svg.includes('<path d="M'));
+});
+
+test('regia: stacchi sulla frase musicale, mai a ridosso di ingresso e uscita', () => {
+  assert.deepEqual(SHOT_IDS, SCENES.map((s) => s.id));
+  for (const withText of [true, false]) {
+    SCENES.forEach((scene, i) => {
+      const plan = stagesOf(scene, withText, 0);
+      const fi = plan.stages.findIndex((s) => s.kind === 'figure');
+      const from = plan.stages[fi].start;
+      const to = plan.stages[fi + 1] ? plan.stages[fi + 1].start : plan.bars;
+      const cuts = cutsOf(from, to);
+      assert.ok(cuts.length >= 2, `${scene.id}: almeno due stacchi`);
+      for (const c of cuts) {
+        // la scena comincia su un multiplo di 4: lo stacco cade sulla frase di tutto lo show
+        assert.equal((SCENE_START[i] + c) % PHRASE, 0, `${scene.id}: stacco a ${c} fuori frase`);
+        assert.ok(c - from >= 3, `${scene.id}: stacco troppo presto`);
+        assert.ok(to - c > 1, `${scene.id}: stacco troppo tardi`);
+      }
+      // con le scritte ogni scena ha le sue tre inquadrature, tutte usate
+      if (withText) assert.equal(cuts.length + 1, shotsOf(scene.id).length);
+    });
+  }
+});
+
+test('regia: inquadratura, rottura e carica dipendono solo dalla battuta', () => {
+  // figura da 3 a 13,5: stacchi a 8 e a 12
+  assert.deepEqual(cutsOf(3, 13.5), [8, 12]);
+  assert.deepEqual(cutsOf(9, 17.5), [12, 16]);
+  assert.deepEqual(cutsOf(0, 16), [4, 8, 12]);
+  const at = (bar) => direct(3, 13.5, bar, {});
+  assert.equal(at(3).shot, 0);
+  assert.equal(at(7.99).shot, 0);
+  assert.equal(at(8).shot, 1);
+  assert.equal(at(12.5).shot, 2);
+  assert.equal(at(5).brk, 0);
+  assert.ok(at(7.9).brk > 0 && at(7.9).brk < 0.3, 'prima dello stacco trema soltanto');
+  assert.equal(at(8).brk, 1);                       // sullo stacco la figura e' esplosa
+  assert.ok(at(8.2).brk < at(8.1).brk);             // poi si ricompone
+  assert.equal(at(8.5).brk, 0);
+  assert.equal(at(12.4).charge, 0);
+  assert.ok(at(13).charge > 0 && at(13.4).charge > at(13).charge);
+  assert.equal(at(10).rate, 1);
+  assert.equal(at(12.7).rate, 2);                   // la rullata: ottavi, poi sedicesimi
+  assert.equal(at(13.2).rate, 4);
+  for (let bar = 3; bar < 13.5; bar += 0.05) {
+    const d = at(bar);
+    assert.ok(d.k >= 0 && d.k <= 1 && d.brk >= 0 && d.brk <= 1 && d.charge >= 0 && d.charge <= 1);
+  }
+});
+
+test('regia: la camera resta attorno alla figura; a movimento zero e\' quella della scena', () => {
+  const base = { x: 0.1, y: 0.2, z: 7.3, lx: 0, ly: 0.2, lz: 0 };
+  for (const id of SHOT_IDS) {
+    for (let shot = 0; shot < 6; shot++) {
+      for (const k of [0, 0.5, 1]) {
+        const c = frame({}, base, id, shot, k, 1, 6);
+        const d = Math.hypot(c.x - c.lx, c.y - c.ly, c.z - c.lz);
+        assert.ok(d > 3 && d < 8.2, `${id} ${shot}: distanza ${d}`);
+        assert.ok(c.z > 1, `${id} ${shot}: la camera non passa dietro la figura`);
+        assert.ok(Math.abs(c.roll) < 0.1);
+        const still = frame({}, base, id, shot, k, 0, 6);
+        for (const key of ['x', 'y', 'z', 'lx', 'ly', 'lz']) assert.ok(Math.abs(still[key] - base[key]) < 1e-9);
+        assert.ok(still.roll === 0);
+      }
+    }
+    // qualunque sia il numero di inquadrature, le ultime due sono le due mosse della scena
+    for (const count of [3, 4, 6]) {
+      const got = (shot) => JSON.stringify(frame({}, base, id, shot, 0.5, 1, count));
+      assert.equal(got(count - 1), JSON.stringify(frame({}, base, id, 2, 0.5, 1, 3)));
+      assert.equal(got(count - 2), JSON.stringify(frame({}, base, id, 1, 0.5, 1, 3)));
+      assert.equal(got(0), JSON.stringify(frame({}, base, id, 0, 0.5, 1, 3)));
+    }
+    // la prima inquadratura e' quella in cui il grafico si legge: quasi di fronte
+    const first = shotsOf(id)[0];
+    assert.ok(Math.max(...first.yaw.map(Math.abs)) <= 8 && !first.pitch && !first.roll, `${id}: prima inquadratura non frontale`);
+  }
 });

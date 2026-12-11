@@ -383,7 +383,7 @@ function makeGlobe(atlas) {
   }
   const cosT = Math.cos(TILT), sinT = Math.sin(TILT);
 
-  const g = { land: null, air: null, sea: null, seaMask: null, nx: 0, ny: 0, nz: 0, cy: 1, sy: 0 };
+  const g = { land: null, air: null, sea: null, seaMask: null, nx: 0, ny: 0, nz: 0, cy: 1, sy: 0, vx: 0, vy: 0, vz: 1, l0: LIMB0, l1: LIMB1 };
 
   // Tabelle per punto, costruite una volta sola quando l'atlante e' arrivato. Ogni mappa diventa
   // una "forza" con segno in −1..1 (la curva di contrasto e' gia' applicata: nel ciclo si interpola).
@@ -409,9 +409,17 @@ function makeGlobe(atlas) {
     g.land = land;
   };
 
-  g.setYaw = (spin) => {
+  // eye: dov'e' la camera. Il globo mostra la faccia rivolta a lei, cosi' la regia puo' girargli
+  // attorno; da vicino il bordo visibile si stringe (si vede meno di mezza sfera).
+  g.setYaw = (spin, eye) => {
     const yaw = spin * (TAU / 16) + 0.4;
     g.cy = Math.cos(yaw); g.sy = Math.sin(yaw);
+    if (!eye) return;
+    const dx = eye.x, dy = eye.y - GLOBE_Y, dz = eye.z;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    g.vx = dx / d; g.vy = dy / d; g.vz = dz / d;
+    g.l0 = Math.max(0.1, Math.min(0.6, GLOBE_R / d));
+    g.l1 = g.l0 + (LIMB1 - LIMB0);
   };
 
   // Ruota un punto unitario; restituisce quanto guarda la camera (0 = oltre il bordo) e
@@ -420,7 +428,8 @@ function makeGlobe(atlas) {
     const x1 = x0 * g.cy + z0 * g.sy;
     const z1 = -x0 * g.sy + z0 * g.cy;
     g.nx = x1; g.ny = y0 * cosT - z1 * sinT; g.nz = y0 * sinT + z1 * cosT;
-    return g.nz <= LIMB0 ? 0 : g.nz >= LIMB1 ? 1 : smooth((g.nz - LIMB0) / (LIMB1 - LIMB0));
+    const f = g.nx * g.vx + g.ny * g.vy + g.nz * g.vz;
+    return f <= g.l0 ? 0 : f >= g.l1 ? 1 : smooth((f - g.l0) / (g.l1 - g.l0));
   };
 
   // Scrive la sfera: per ogni punto visibile chiama shade(i, facing), che lascia colore e
@@ -519,7 +528,7 @@ function makeAir(g) {
   return function fill(ctx) {
     const { P, bar, spin, t, kick, n } = ctx;
     g.prepare();
-    g.setYaw(spin);
+    g.setYaw(spin, ctx.eye);
     const year = Y0 + (Y1 - Y0) * ramp(bar, 0.8, 11.5);
     const fr = g.bracket(g.air, year);
     const land = g.land;
@@ -596,7 +605,7 @@ function makeOcean(g, atlas) {
   return function fill(ctx) {
     const { P, bar, spin, kick, dt, n } = ctx;
     g.prepare();
-    g.setYaw(spin);
+    g.setYaw(spin, ctx.eye);
     const year = 1993 + 32 * ramp(bar, 0.8, 8.2);
     const fr = g.bracket(g.sea, year);
     const mask = g.seaMask;
@@ -857,7 +866,7 @@ function makeZero(g) {
   return function fill(ctx) {
     const { bar, spin, kick, n } = ctx;
     g.prepare();
-    g.setYaw(spin);
+    g.setYaw(spin, ctx.eye);
     const sun = bar * (TAU / 8) + 1.2;
     const lx = Math.sin(sun) * 0.95, ly = 0.25, lz = Math.cos(sun) * 0.95;
     const land = g.land;

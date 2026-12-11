@@ -7,7 +7,13 @@
 export const POINT_VERT = /* glsl */ `
   attribute vec3 aColor;
   attribute float aSize;
+  attribute vec3 aSwirl;       // una direzione a caso per punto, fissa
   uniform float uPxPerUnit;
+  uniform float uTime;
+  uniform float uBreak;        // di quanto la figura e' esplosa (unita' di mondo)
+  uniform float uJit;          // di quanto trema ogni punto
+  uniform float uRing;         // raggio dell'onda del colpo di cassa, dal centro del quadro
+  uniform float uRingAmp;      // quanto l'onda spinge i punti verso chi guarda (0 = nessuna onda)
   varying vec3 vColor;
 
   void main() {
@@ -17,12 +23,26 @@ export const POINT_VERT = /* glsl */ `
       vColor = vec3(0.0);
       return;
     }
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    // La figura in movimento: tutto qui, sulla scheda grafica. I punti che la scena scrive
+    // restano dove sono, quindi i voli fra frase e figura non ne sanno niente.
+    vec3 p = position + aSwirl * uBreak
+      + sin(uTime * vec3(71.0, 83.0, 67.0) + aSwirl * 40.0) * uJit;
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    float ring = 0.0;
+    if (uRingAmp > 0.0) {
+      // A ogni colpo di cassa un'onda parte dal centro del quadro e si allarga: dove passa
+      // i punti vengono avanti, si scostano e si accendono.
+      float r = length(mv.xy);
+      float w = (r - uRing) / 0.6;
+      ring = exp(-w * w) * uRingAmp;
+      mv.xy += mv.xy / (r + 0.3) * ring * 0.6;
+      mv.z += ring;
+    }
     gl_Position = projectionMatrix * mv;
     float px = aSize * uPxPerUnit / max(0.1, -mv.z);
     // Sotto i 2 px il punto non rimpicciolisce: si attenua (niente sfarfallio da aliasing).
     float k = min(1.0, px / 2.0);
-    vColor = aColor * k * k;
+    vColor = aColor * k * k * (1.0 + ring * 2.5);
     gl_PointSize = max(px, 2.0);
   }
 `;

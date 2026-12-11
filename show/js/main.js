@@ -24,6 +24,8 @@ const engine = new Engine($('stage'), { float8: params.get('float') === '0' });
 engine.scenes = buildScenes(atlas);
 // ?adapt=0 blocca la risoluzione (prove e riprese video).
 if (params.get('adapt') === '0') engine.adaptive = false;
+// ?moto=0 parte con le figure ferme (la regia: camera in viaggio, stacchi, onda sulla cassa); tasto D
+if (params.get('moto') === '0') engine.motion = 0;
 engine.prepareTexts();
 
 const modeParam = MODE_PARAM[(params.get('mode') || '').toLowerCase()];
@@ -239,6 +241,7 @@ const ACTIONS = {
   black: () => { state.blackout = !state.blackout; },
   fs: toggleFullscreen,
   fxReset: resetFx,
+  motion: () => { engine.motion = engine.motion > 0.5 ? 0 : 1; engine.triggerGlitch(0.3); },
   tap: () => { clock.tap(); },
   sync: () => { clock.resyncDownbeat(); engine.triggerGlitch(0.5); },
   nudgeM: () => { clock.nudge(-25); },
@@ -360,7 +363,7 @@ $('remote-renew').addEventListener('click', () => { remote.renew(); renderRemote
 const KEYS = {
   a: 'mode', g: 'cell', x: 'glitch', l: 'loop', s: 'clean', b: 'black', f: 'fs',
   t: 'tap', r: 'sync', '[': 'nudgeM', ']': 'nudgeP', m: 'mic', '?': 'help', q: 'remote',
-  z: 'fxReset',
+  z: 'fxReset', d: 'motion',
 };
 
 window.addEventListener('keydown', (e) => {
