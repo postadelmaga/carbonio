@@ -156,7 +156,7 @@ function makeIce() {
       for (let k = 0; k < N_LINE; k++) put(P, k, lineX[k], lineY[k], 0, 0, 0, 0, 0);
       for (let k = 0; k < N_SPIKE - N_SPARK; k++) {
         const i = I_SPIKE + k;
-        put(P, i, XE + (r2[i] - 0.5) * 0.03, lerp(ySpike0, ySpike1, k / N_SPIKE), 0, 0, 0, 0, 0);
+        put(P, i, XE + (r2[i] - 0.5) * 0.03, lerp(ySpike0, ySpike1, k / (N_SPIKE - N_SPARK - 1)), 0, 0, 0, 0, 0);
       }
       for (let k = 0; k < N_CURT; k++) put(P, I_CURT + k, curtX[k], curtY[k], 0, 0, 0, 0, 0);
       for (let k = 0; k < N_CEIL; k++) put(P, I_CEIL + k, -3.95 + (k / (N_CEIL - 1)) * 7.9, Y300, 0, 0, 0, 0, 0);
@@ -178,7 +178,7 @@ function makeIce() {
     const nBody = N_SPIKE - N_SPARK;
     for (let k = 0; k < nBody; k++) {
       const i = I_SPIKE + k;
-      const u = k / N_SPIKE;
+      const u = k / nBody;
       if (spike <= 0 || u > spike) { P.size[i] = 0; continue; }
       const gap = (spike - u) * 12;
       const tip = gap < 1 ? (1 - gap) * (1 - gap) : 0;
